@@ -1,0 +1,386 @@
+package top.finall.spindle.playback
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ShuffleOrder
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.LibraryParams
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.SessionError
+import androidx.media3.common.Tracks
+import androidx.media3.extractor.metadata.vorbis.VorbisComment
+import androidx.media3.extractor.metadata.id3.TextInformationFrame
+import com.google.common.collect.ImmutableList
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import top.finall.spindle.AppGraph
+import top.finall.spindle.MainActivity
+import top.finall.spindle.R
+import java.io.File
+import java.util.UUID
+
+@Serializable
+data class SavedQueue(
+    val items: List<String> = emptyList(),
+    val index: Int = 0,
+    val positionMs: Long = 0,
+    val shuffle: Boolean = false,
+    val original: List<String>? = null,
+    val repeat: Int = Player.REPEAT_MODE_OFF,
+)
+
+@OptIn(UnstableApi::class)
+class PlaybackService : MediaLibraryService() {
+    private lateinit var graph: AppGraph
+    private lateinit var exo: ExoPlayer
+    private lateinit var player: QueuePlayer
+    private var session: MediaLibrarySession? = null
+    private lateinit var browse: BrowseTree
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val json = Json { ignoreUnknownKeys = true }
+    private val queueFile by lazy { File(filesDir, "queue.json") }
+    private var saveJob: Job? = null
+    private var progressJob: Job? = null
+    private var reporting: Reporting? = null
+
+    private data class Reporting(val trackId: String, val playSessionId: String)
+
+    override fun onCreate() {
+        super.onCreate()
+        graph = AppGraph.get(this)
+        browse = BrowseTree(graph)
+        val streamFactory = CacheDataSource.Factory()
+            .setCache(cache(this, graph.settings.cacheSizeMb))
+            .setUpstreamDataSourceFactory(OkHttpDataSource.Factory(graph.http))
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        // 先查离线下载（只读），没有再走边听边存缓存
+        val cacheFactory = CacheDataSource.Factory()
+            .setCache(graph.downloads.cache)
+            .setUpstreamDataSourceFactory(streamFactory)
+            .setCacheWriteDataSinkFactory(null)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        exo = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(cacheFactory))
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+                true,
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setSkipSilenceEnabled(false)
+            .build()
+        exo.setShuffleOrder(ShuffleOrder.UnshuffledShuffleOrder(0))
+        player = QueuePlayer(exo) { item ->
+            val track = graph.library.snapshot.value.tracks[MediaItems.trackIdOf(item.mediaId)] ?: return@QueuePlayer null
+            if (graph.client.session == null) null
+            else MediaItems.build(graph.client, track, item.mediaId, graph.client.streamUrl(track.id, null))
+        }
+
+        val activityIntent = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        session = MediaLibrarySession.Builder(this, player, SessionCallback())
+            .setSessionActivity(activityIntent)
+            .build()
+        setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).build().apply {
+            setSmallIcon(R.drawable.ic_notification)
+        })
+
+        exo.addListener(object : Player.Listener {
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) = scheduleSave()
+            override fun onTracksChanged(tracks: Tracks) = applyReplayGain(tracks)
+            override fun onAudioSessionIdChanged(audioSessionId: Int) = openEffectSession(audioSessionId)
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = scheduleSave()
+            override fun onRepeatModeChanged(repeatMode: Int) = scheduleSave()
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                scheduleSave()
+                val prev = reporting
+                if (prev != null) {
+                    val completed = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+                    if (completed) graph.library.bumpPlayed(prev.trackId)
+                    report("Stopped", prev, if (completed) Long.MAX_VALUE else lastPosition)
+                }
+                reporting = null
+                if (mediaItem != null && exo.isPlaying) startReporting(mediaItem)
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                scheduleSave()
+                val item = exo.currentMediaItem ?: return
+                if (isPlaying && reporting?.trackId != MediaItems.trackIdOf(item.mediaId)) startReporting(item)
+                else reporting?.let { report("Progress", it, exo.currentPosition, paused = !isPlaying) }
+            }
+        })
+        progressJob = scope.launch {
+            while (isActive) {
+                delay(10_000)
+                lastPosition = exo.currentPosition
+                if (exo.isPlaying) reporting?.let { report("Progress", it, exo.currentPosition) }
+                scheduleSave()
+            }
+        }
+        scope.launch { restoreQueue() }
+    }
+
+    private var lastPosition = 0L
+
+    private fun startReporting(item: MediaItem) {
+        val r = Reporting(MediaItems.trackIdOf(item.mediaId), UUID.randomUUID().toString().replace("-", ""))
+        reporting = r
+        report("Start", r, exo.currentPosition)
+    }
+
+    private fun report(kind: String, r: Reporting, positionMs: Long, paused: Boolean = false) {
+        if (!graph.settings.reportPlayback) return
+        val pos = if (positionMs == Long.MAX_VALUE) graph.library.snapshot.value.tracks[r.trackId]?.durationMs ?: 0 else positionMs
+        scope.launch(Dispatchers.IO) {
+            runCatching { graph.client.reportPlayback(kind, r.trackId, pos, paused, r.playSessionId) }
+        }
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val p = session?.player
+        if (p == null || !p.playWhenReady || p.mediaItemCount == 0) {
+            saveNow()
+            stopSelf()
+        }
+    }
+
+    /** 让系统 / 第三方均衡器挂到我们的音频会话上。 */
+    private fun openEffectSession(id: Int) {
+        audioSessionId = id
+        sendBroadcast(Intent(android.media.audiofx.AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION).apply {
+            putExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, id)
+            putExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+            putExtra(android.media.audiofx.AudioEffect.EXTRA_CONTENT_TYPE, android.media.audiofx.AudioEffect.CONTENT_TYPE_MUSIC)
+        })
+    }
+
+    override fun onDestroy() {
+        sendBroadcast(Intent(android.media.audiofx.AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {
+            putExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, exo.audioSessionId)
+            putExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+        })
+        saveNow()
+        reporting?.let { report("Stopped", it, exo.currentPosition) }
+        progressJob?.cancel()
+        session?.run { release(); session = null }
+        exo.release()
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    // ---------- 队列持久化 ----------
+
+    private fun currentQueue() = SavedQueue(
+        items = (0 until exo.mediaItemCount).map { exo.getMediaItemAt(it).mediaId },
+        index = exo.currentMediaItemIndex,
+        positionMs = exo.currentPosition,
+        shuffle = exo.shuffleModeEnabled,
+        original = player.originalOrder,
+        repeat = exo.repeatMode,
+    )
+
+    private fun scheduleSave() {
+        saveJob?.cancel()
+        saveJob = scope.launch { delay(800); saveNow() }
+    }
+
+    private fun saveNow() {
+        if (!::exo.isInitialized) return
+        val q = currentQueue()
+        val text = json.encodeToString(q)
+        scope.launch(Dispatchers.IO) { runCatching { queueFile.writeText(text) } }
+    }
+
+    private suspend fun restoreQueue() {
+        graph.library.load()
+        if (exo.mediaItemCount > 0) return
+        val q = withContext(Dispatchers.IO) {
+            runCatching { json.decodeFromString<SavedQueue>(queueFile.readText()) }.getOrNull()
+        } ?: return
+        val items = q.items.mapNotNull { resolve(it) }
+        if (items.isEmpty()) return
+        val idx = q.index.coerceIn(0, items.lastIndex)
+        player.restore(items, idx, 0, q.shuffle, q.original)
+        if (q.positionMs > 0) player.seekTo(idx, q.positionMs)
+        exo.repeatMode = q.repeat
+        exo.prepare()
+    }
+
+    private fun resolve(mediaId: String): MediaItem? {
+        val track = graph.library.snapshot.value.tracks[MediaItems.trackIdOf(mediaId)] ?: return null
+        if (graph.client.session == null) return null
+        // 已下载的曲目固定用原始文件地址，缓存键与下载一致
+        val bitrate = if (graph.downloads.isDownloaded(track.id)) null
+            else (if (isMetered()) graph.settings.mobileQuality else graph.settings.wifiQuality).bitrate
+        return MediaItems.build(graph.client, track, mediaId, graph.client.streamUrl(track.id, bitrate))
+    }
+
+    /** 从音频文件标签读取 ReplayGain（FLAC/OGG 的 Vorbis 注释、MP3 的 ID3 TXXX），通过音量衰减实现。 */
+    private fun applyReplayGain(tracks: Tracks) {
+        val mode = graph.settings.replayGainMode
+        if (mode == 0) { exo.volume = 1f; return }
+        val tags = HashMap<String, String>()
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_AUDIO) continue
+            for (i in 0 until group.length) {
+                val meta = group.getTrackFormat(i).metadata ?: continue
+                for (j in 0 until meta.length()) {
+                    when (val e = meta.get(j)) {
+                        is VorbisComment -> tags[e.key.uppercase()] = e.value
+                        is TextInformationFrame -> if (e.id == "TXXX" && e.description != null) tags[e.description!!.uppercase()] = e.values.firstOrNull() ?: ""
+                    }
+                }
+            }
+        }
+        val key = if (mode == 2) "REPLAYGAIN_ALBUM_GAIN" else "REPLAYGAIN_TRACK_GAIN"
+        val gain = (tags[key] ?: tags["REPLAYGAIN_TRACK_GAIN"])
+            ?.replace("dB", "", ignoreCase = true)?.trim()?.toFloatOrNull()
+        val db = (gain ?: graph.settings.replayGainFallbackDb.toFloat()) + graph.settings.replayGainPreampDb
+        // 播放器音量只能衰减，正增益按 0 dB 处理
+        exo.volume = Math.pow(10.0, (db.coerceAtMost(0f) / 20.0)).toFloat()
+    }
+
+    private fun isMetered(): Boolean {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    private inner class SessionCallback : MediaLibrarySession.Callback {
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<MediaItem>> = Futures.immediateFuture(LibraryResult.ofItem(browse.root(), params))
+
+        override fun onGetChildren(
+            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String, page: Int, pageSize: Int, params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
+            graph.library.load()
+            val all = browse.children(parentId)
+            val from = (page * pageSize).coerceAtMost(all.size)
+            LibraryResult.ofItemList(all.subList(from, (from + pageSize).coerceAtMost(all.size)), params)
+        }
+
+        override fun onGetItem(
+            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, mediaId: String,
+        ): ListenableFuture<LibraryResult<MediaItem>> = scope.future {
+            graph.library.load()
+            browse.item(mediaId)?.let { LibraryResult.ofItem(it, null) } ?: LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+        }
+
+        /** 车机等浏览端点了列表里的一首：展开成整个列表，从这首开始播。 */
+        override fun onSetMediaItems(
+            mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
+            graph.library.load()
+            val single = mediaItems.singleOrNull()?.mediaId
+            val expanded = single?.let { browse.expand(it) }
+            if (expanded != null) {
+                val (trackIds, start) = expanded
+                val items = trackIds.mapNotNull { resolve(MediaItems.newMediaId(it)) }
+                MediaSession.MediaItemsWithStartPosition(items, start.coerceIn(0, (items.size - 1).coerceAtLeast(0)), 0)
+            } else {
+                val items = mediaItems.mapNotNull { resolve(it.mediaId) }
+                MediaSession.MediaItemsWithStartPosition(items, if (startIndex == C.INDEX_UNSET) 0 else startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)), startPositionMs)
+            }
+        }
+
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            val base = super.onConnect(session, controller)
+            val cmds = base.availableSessionCommands.buildUpon()
+                .add(SessionCommand(CMD_RESHUFFLE, android.os.Bundle.EMPTY))
+                .add(SessionCommand(CMD_CLEAR, android.os.Bundle.EMPTY))
+                .add(SessionCommand(CMD_SEEK, android.os.Bundle.EMPTY))
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(cmds)
+                .setAvailablePlayerCommands(base.availablePlayerCommands)
+                .build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: android.os.Bundle,
+        ): ListenableFuture<SessionResult> {
+            when (customCommand.customAction) {
+                CMD_RESHUFFLE -> player.reshuffle()
+                CMD_CLEAR -> { player.stop(); player.clearMediaItems(); saveNow() }
+                // 转码流被 Media3 标成「不可跳转」，控制端的 seekTo 会在本地被丢弃，所以走自定义命令
+                CMD_SEEK -> player.seekTo(args.getLong("position"))
+            }
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
+        override fun onAddMediaItems(
+            mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>,
+        ): ListenableFuture<MutableList<MediaItem>> = scope.future {
+            graph.library.load()
+            mediaItems.mapNotNull { resolve(it.mediaId) }.toMutableList()
+        }
+
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession, controller: MediaSession.ControllerInfo, isForPlayback: Boolean,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
+            graph.library.load()
+            val q = withContext(Dispatchers.IO) {
+                runCatching { json.decodeFromString<SavedQueue>(queueFile.readText()) }.getOrNull()
+            } ?: SavedQueue()
+            val items = q.items.mapNotNull { resolve(it) }
+            MediaSession.MediaItemsWithStartPosition(items, q.index.coerceIn(0, (items.size - 1).coerceAtLeast(0)), q.positionMs)
+        }
+    }
+
+    companion object {
+        const val CMD_RESHUFFLE = "spindle.reshuffle"
+        const val CMD_CLEAR = "spindle.clear"
+        const val CMD_SEEK = "spindle.seek"
+
+        /** 当前音频会话（同进程内给均衡器入口用）。 */
+        @Volatile var audioSessionId: Int = 0
+
+        @Volatile private var simpleCache: SimpleCache? = null
+        fun cache(context: android.content.Context, sizeMb: Int): SimpleCache = simpleCache ?: synchronized(this) {
+            simpleCache ?: SimpleCache(
+                File(context.cacheDir, "audio"),
+                LeastRecentlyUsedCacheEvictor(sizeMb.toLong() * 1024 * 1024),
+                StandaloneDatabaseProvider(context),
+            ).also { simpleCache = it }
+        }
+    }
+}
