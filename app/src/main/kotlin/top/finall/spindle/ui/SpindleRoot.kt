@@ -71,7 +71,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun SpindleRoot(graph: AppGraph) {
-    SpindleTheme(graph.settings) {
+    var forceDarkSystemBars by remember { mutableStateOf(false) }
+    SpindleTheme(graph.settings, forceDarkSystemBars = { forceDarkSystemBars }) {
         val context = LocalContext.current
         val event by graph.library.events.collectAsState()
         LaunchedEffect(event) {
@@ -81,13 +82,15 @@ fun SpindleRoot(graph: AppGraph) {
             LoginScreen(graph)
         } else {
             val state = remember(graph) { AppState(graph) }
-            CompositionLocalProvider(LocalAppState provides state) { MainShell(state) }
+            CompositionLocalProvider(LocalAppState provides state) {
+                MainShell(state, onNowPlayingVisibleChange = { forceDarkSystemBars = it })
+            }
         }
     }
 }
 
 @Composable
-private fun MainShell(app: AppState) {
+private fun MainShell(app: AppState, onNowPlayingVisibleChange: (Boolean) -> Unit) {
     val bg = MiuixTheme.colorScheme.background
     val backdrop = rememberLayerBackdrop { drawRect(bg); drawContent() }
     val player by app.graph.player.state.collectAsState()
@@ -131,7 +134,11 @@ private fun MainShell(app: AppState) {
             BottomDock(app, playing = player.current != null, Modifier.align(Alignment.BottomCenter))
         }
 
-        NowPlayingScreen(open = app.nowPlayingOpen, onClose = { app.nowPlayingOpen = false })
+        NowPlayingScreen(
+            open = app.nowPlayingOpen,
+            onClose = { app.nowPlayingOpen = false },
+            onVisibleChange = onNowPlayingVisibleChange,
+        )
 
         TrackMenuSheet()
         AddToPlaylistSheet()

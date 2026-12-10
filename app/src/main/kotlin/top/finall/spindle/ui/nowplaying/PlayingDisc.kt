@@ -5,6 +5,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -117,8 +118,14 @@ fun PlayingDisc(size: Dp, onOpen: () -> Unit, modifier: Modifier = Modifier) {
                 contentAlignment = Alignment.Center,
             ) {
                 Artwork(track?.let { trackArtUrl(it, 200) }, Modifier.fillMaxSize(), CircleShape)
-                // 唱片中心孔
-                Box(Modifier.size(size / 9).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)))
+                // 黑胶中轴环
+                Box(
+                    Modifier
+                        .size((size / 7.5f).coerceAtLeast(8.dp))
+                        .clip(CircleShape)
+                        .background(Color(0xFF141418).copy(alpha = 0.85f))
+                        .border(1.dp, Color.White.copy(alpha = 0.48f), CircleShape),
+                )
             }
         }
     }

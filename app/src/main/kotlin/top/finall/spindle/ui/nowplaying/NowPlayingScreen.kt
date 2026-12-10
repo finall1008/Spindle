@@ -12,6 +12,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -52,6 +53,7 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -65,21 +67,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import top.finall.spindle.data.Track
 import top.finall.spindle.ui.Route
@@ -109,7 +118,7 @@ private val CoverShape = com.aritxonly.teak.common.chrome.TeakContinuousCornerSh
 internal val LocalRevealProgress = compositionLocalOf<() -> Float> { { 1f } }
 
 @Composable
-fun NowPlayingScreen(open: Boolean, onClose: () -> Unit) {
+fun NowPlayingScreen(open: Boolean, onClose: () -> Unit, onVisibleChange: (Boolean) -> Unit = {}) {
     val app = appState()
     val state by app.graph.player.state.collectAsState()
     val snap by app.graph.library.snapshot.collectAsState()
@@ -119,6 +128,11 @@ fun NowPlayingScreen(open: Boolean, onClose: () -> Unit) {
     val reveal = remember { Animatable(0f) }
     var mounted by remember { mutableStateOf(false) }
     val visible = open && track != null
+
+    DisposableEffect(visible) {
+        onVisibleChange(visible)
+        onDispose { if (visible) onVisibleChange(false) }
+    }
 
     LaunchedEffect(visible) {
         if (visible) {
@@ -173,7 +187,7 @@ fun NowPlayingScreen(open: Boolean, onClose: () -> Unit) {
             },
     ) {
         CompositionLocalProvider(LocalRevealProgress provides { reveal.value }) {
-            ArtBackground(t)
+            ArtBackground(t, playing = state.isPlaying)
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = ((reveal.value - 0.15f) / 0.5f).coerceIn(0f, 1f) }) {
                 NowPlayingContent(t, onClose)
             }
@@ -181,20 +195,61 @@ fun NowPlayingScreen(open: Boolean, onClose: () -> Unit) {
     }
 }
 
+/** 标题走马灯右侧边缘柔和渐隐（保留左侧首字母锐利与下方副标题对齐）。 */
+private fun Modifier.trailingFadingEdge(): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        drawRect(
+            Brush.horizontalGradient(
+                0f to Color.Black,
+                0.93f to Color.Black,
+                1f to Color.Transparent,
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
+
 @Composable
-private fun ArtBackground(t: Track) {
+private fun ArtBackground(t: Track, playing: Boolean) {
     val url = trackArtUrl(t, 300)
+    val drift = remember { Animatable(0f) }
+    LaunchedEffect(playing) {
+        if (playing) while (isActive) {
+            drift.animateTo(drift.value + 360f, tween(28_000, easing = LinearEasing))
+            drift.snapTo(drift.value % 360f)
+        }
+    }
+    val vivid = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.38f) }) }
     Box(Modifier.fillMaxSize().background(Color(0xFF16161A))) {
         Crossfade(url, animationSpec = tween(700), label = "bg") { u ->
-            AsyncImage(
-                model = u, contentDescription = null, contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.5f; scaleY = 1.5f }.blur(110.dp),
-            )
+            Box(Modifier.fillMaxSize()) {
+                AsyncImage(
+                    model = u, contentDescription = null, contentScale = ContentScale.Crop,
+                    colorFilter = vivid,
+                    modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.55f; scaleY = 1.55f }.blur(110.dp),
+                )
+                AsyncImage(
+                    model = u, contentDescription = null, contentScale = ContentScale.Crop,
+                    colorFilter = vivid,
+                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                        scaleX = 1.95f
+                        scaleY = 1.95f
+                        rotationZ = drift.value
+                        alpha = 0.42f
+                    }.blur(120.dp),
+                )
+            }
         }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)))
         Box(
             Modifier.fillMaxSize().background(
-                Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.12f), 0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.5f)),
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.42f),
+                    0.28f to Color.Black.copy(alpha = 0.14f),
+                    0.55f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = 0.5f),
+                ),
             ),
         )
     }
@@ -344,7 +399,7 @@ private fun CoverPane(t: Track, playing: Boolean) {
             Column(Modifier.weight(1f)) {
                 Text(
                     t.name, color = OnArt, fontSize = 23.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 2500),
+                    modifier = Modifier.fillMaxWidth().trailingFadingEdge().basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 2500),
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
@@ -410,7 +465,8 @@ private fun SeekBar(position: Long, duration: Long, quality: String, onSeek: (Lo
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             val shown = if (dragging) (dragFraction * duration).toLong() else shownPosition
-            Text(formatDuration(shown), color = OnArtDim, fontSize = 12.sp, modifier = Modifier.width(56.dp))
+            val timeStyle = remember { TextStyle(fontSize = 12.sp, fontFeatureSettings = "tnum") }
+            Text(formatDuration(shown), color = OnArtDim, style = timeStyle, modifier = Modifier.width(56.dp))
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 if (quality.isNotBlank()) Text(
                     quality, color = OnArtDim, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, maxLines = 1,
@@ -418,7 +474,7 @@ private fun SeekBar(position: Long, duration: Long, quality: String, onSeek: (Lo
                 )
             }
             Text(
-                "-" + formatDuration((duration - shown).coerceAtLeast(0)), color = OnArtDim, fontSize = 12.sp,
+                "-" + formatDuration((duration - shown).coerceAtLeast(0)), color = OnArtDim, style = timeStyle,
                 modifier = Modifier.width(56.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End,
             )
         }

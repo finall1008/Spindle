@@ -36,6 +36,7 @@ fun ListPage(
     listState: LazyListState = rememberLazyListState(),
     actions: @Composable RowScope.() -> Unit = {},
     showTitle: Boolean = true,
+    backdrop: @Composable () -> Unit = {},
     overlay: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {},
     content: LazyListScope.() -> Unit,
 ) {
@@ -48,6 +49,7 @@ fun ListPage(
         topBarActions = actions,
         overlay = overlay,
     ) {
+        backdrop()
         TrackTeakPageScroll(listState, pageState)
         LazyColumn(
             state = listState,

@@ -4,7 +4,11 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import com.aritxonly.teak.common.settings.hostActivity
 import com.aritxonly.teak.common.theme.TeakTheme
 import top.finall.spindle.data.Settings
 import top.yukonga.miuix.kmp.theme.darkColorScheme as miuixDark
@@ -69,7 +73,11 @@ private fun darkColors() = miuixDark(
 )
 
 @Composable
-fun SpindleTheme(settings: Settings, content: @Composable () -> Unit) {
+fun SpindleTheme(
+    settings: Settings,
+    forceDarkSystemBars: () -> Boolean = { false },
+    content: @Composable () -> Unit,
+) {
     val dark = when (settings.themeMode) {
         1 -> false
         2 -> true
@@ -98,6 +106,23 @@ fun SpindleTheme(settings: Settings, content: @Composable () -> Unit) {
         materialColors = material,
         blurEnabled = settings.blurEnabled,
         refractionEnabled = settings.blurEnabled,
-        content = content,
-    )
+    ) {
+        SyncSystemBars(darkTheme = dark, forceDark = forceDarkSystemBars)
+        content()
+    }
+}
+
+@Composable
+private fun SyncSystemBars(darkTheme: Boolean, forceDark: () -> Boolean) {
+    val lightIcons = !darkTheme && !forceDark()
+    val view = LocalView.current
+    DisposableEffect(view, lightIcons) {
+        view.context.hostActivity()?.window?.let { window ->
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                isAppearanceLightStatusBars = lightIcons
+                isAppearanceLightNavigationBars = lightIcons
+            }
+        }
+        onDispose { }
+    }
 }

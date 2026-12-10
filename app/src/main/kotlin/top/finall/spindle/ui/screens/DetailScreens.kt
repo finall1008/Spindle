@@ -2,21 +2,26 @@ package top.finall.spindle.ui.screens
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -25,11 +30,24 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import top.finall.spindle.data.AlbumTrackOrder
 import top.finall.spindle.data.Track
 import top.finall.spindle.data.TrackSortKey
@@ -79,6 +97,50 @@ fun DownloadAction(tracks: List<Track>) {
     }
 }
 
+/** 详情页顶部环境氛围光晕：按封面色调铺在状态栏与头图后，随列表上滑平滑淡出。 */
+@Composable
+private fun DetailAmbientBackdrop(imageUrl: String?, listState: LazyListState) {
+    if (imageUrl == null) return
+    val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
+    val maxAlpha = if (isDark) 0.30f else 0.22f
+    val fadePx = with(LocalDensity.current) { 260.dp.toPx() }
+    val scrollAlpha by remember(listState, fadePx) {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) 0f
+            else (1f - listState.firstVisibleItemScrollOffset / fadePx).coerceIn(0f, 1f)
+        }
+    }
+    if (scrollAlpha <= 0.01f) return
+    val vivid = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.3f) }) }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(380.dp)
+            .graphicsLayer {
+                alpha = maxAlpha * scrollAlpha
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.45f),
+                        0.28f to Color.Black,
+                        0.65f to Color.Black.copy(alpha = 0.48f),
+                        1f to Color.Transparent,
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
+            },
+    ) {
+        AsyncImage(
+            model = imageUrl, contentDescription = null, contentScale = ContentScale.Crop,
+            colorFilter = vivid,
+            modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.6f; scaleY = 1.6f }.blur(80.dp),
+        )
+    }
+}
+
 @Composable
 fun AlbumScreen(id: String) {
     val app = appState()
@@ -88,14 +150,25 @@ fun AlbumScreen(id: String) {
     val album = snap.albums[id]
     val tracks = remember(snap, id) { snap.tracksByAlbum[id] ?: emptyList() }
     val multiDisc = tracks.mapNotNull { it.discNumber }.distinct().size > 1
+    val listState = rememberLazyListState()
 
     ListPage(
         title = album?.name ?: "专辑", onBack = { app.back() }, showTitle = false,
+        listState = listState,
+        backdrop = { DetailAmbientBackdrop(album?.let { albumArtUrl(it, 300) }, listState) },
         actions = { DownloadAction(tracks) },
     ) {
         item("header") {
             Column(Modifier.fillMaxWidth().padding(top = 64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Artwork(album?.let { albumArtUrl(it, 800) }, Modifier.size(230.dp).shadow(20.dp, CardShape, ambientColor = Accent.copy(alpha = 0.25f)), CardShape)
+                Artwork(
+                    album?.let { albumArtUrl(it, 800) },
+                    Modifier.size(230.dp).shadow(
+                        20.dp, CardShape,
+                        ambientColor = Color.Black.copy(alpha = 0.35f),
+                        spotColor = Color.Black.copy(alpha = 0.45f),
+                    ),
+                    CardShape,
+                )
                 Spacer(Modifier.height(18.dp))
                 Text(album?.name ?: "", fontSize = 23.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
                 val artistId = album?.albumArtistId
@@ -147,11 +220,24 @@ fun ArtistScreen(id: String) {
         snap.albums.values.filter { it.id in ids || it.albumArtistId == id }.sortedByDescending { it.year ?: 0 }
     }
     val top = remember(tracks) { tracks.filter { it.playCount > 0 }.sortedByDescending { it.playCount }.take(5) }
+    val listState = rememberLazyListState()
 
-    ListPage(title = artist?.name ?: "艺术家", onBack = { app.back() }, showTitle = false) {
+    ListPage(
+        title = artist?.name ?: "艺术家", onBack = { app.back() }, showTitle = false,
+        listState = listState,
+        backdrop = { DetailAmbientBackdrop(artist?.let { artistArtUrl(it, 300) }, listState) },
+    ) {
         item("header") {
             Column(Modifier.fillMaxWidth().padding(top = 64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Artwork(artist?.let { artistArtUrl(it, 600) }, Modifier.size(170.dp), CircleShape, SpindleIcons.Artist)
+                Artwork(
+                    artist?.let { artistArtUrl(it, 600) },
+                    Modifier.size(170.dp).shadow(
+                        16.dp, CircleShape,
+                        ambientColor = Color.Black.copy(alpha = 0.3f),
+                        spotColor = Color.Black.copy(alpha = 0.4f),
+                    ),
+                    CircleShape, SpindleIcons.Artist,
+                )
                 Spacer(Modifier.height(16.dp))
                 Text(artist?.name ?: "", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
                 Text("${albums.size} 张专辑 · ${tracks.size} 首歌曲", fontSize = 13.sp, color = colors.onSurfaceVariantSummary, modifier = Modifier.padding(top = 4.dp))

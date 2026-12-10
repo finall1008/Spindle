@@ -1,9 +1,16 @@
 package top.finall.spindle.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -16,12 +23,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -34,15 +43,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.aritxonly.teak.common.chrome.TeakContinuousCornerShape
 import top.finall.spindle.AppGraph
 import top.finall.spindle.data.Album
@@ -85,17 +98,59 @@ fun Artwork(
     modifier: Modifier = Modifier,
     shape: Shape = CoverShapeSmall,
     placeholderIcon: ImageVector = SpindleIcons.Album,
+    showBorder: Boolean = true,
 ) {
     val colors = MiuixTheme.colorScheme
-    Box(modifier.clip(shape).background(colors.surfaceContainerHigh), contentAlignment = Alignment.Center) {
-        if (url != null) {
+    val isDark = colors.background.luminance() < 0.5f
+    val rim = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
+    val context = LocalContext.current
+    val request = remember(url, context) {
+        url?.let { ImageRequest.Builder(context).data(it).crossfade(180).build() }
+    }
+    Box(
+        modifier
+            .clip(shape)
+            .background(colors.surfaceContainerHigh)
+            .then(if (showBorder) Modifier.border(0.5.dp, rim, shape) else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (request != null) {
             SubcomposeAsyncImage(
-                model = url, contentDescription = null, contentScale = ContentScale.Crop,
+                model = request, contentDescription = null, contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
                 error = { PlaceholderIcon(placeholderIcon) },
                 loading = { },
             )
         } else PlaceholderIcon(placeholderIcon)
+    }
+}
+
+/** 正在播放指示音柱：播放时柔和跳动，暂停时静息停住。 */
+@Composable
+fun PlayingBars(active: Boolean, color: Color, modifier: Modifier = Modifier) {
+    val heights = if (active) {
+        val transition = rememberInfiniteTransition(label = "eq")
+        val h1 by transition.animateFloat(0.26f, 0.96f, infiniteRepeatable(tween(460, easing = LinearEasing), RepeatMode.Reverse), label = "b1")
+        val h2 by transition.animateFloat(0.92f, 0.28f, infiniteRepeatable(tween(600, easing = LinearEasing), RepeatMode.Reverse), label = "b2")
+        val h3 by transition.animateFloat(0.32f, 0.86f, infiniteRepeatable(tween(520, easing = LinearEasing), RepeatMode.Reverse), label = "b3")
+        listOf(h1, h2, h3)
+    } else {
+        listOf(0.30f, 0.54f, 0.36f)
+    }
+    Row(
+        modifier.size(width = 14.dp, height = 13.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        heights.forEach { h ->
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight(h)
+                    .clip(RoundedCornerShape(1.5.dp))
+                    .background(color),
+            )
+        }
     }
 }
 
@@ -168,6 +223,7 @@ fun TrackRow(
 ) {
     val colors = MiuixTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
+    val isPlayingNow = if (playing) appState().graph.player.state.collectAsState().value.isPlaying else false
     Row(
         modifier
             .fillMaxWidth()
@@ -176,13 +232,29 @@ fun TrackRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leadingNumber != null) {
-            Text(
-                leadingNumber.toString(), modifier = Modifier.width(28.dp),
-                color = if (playing) Accent else colors.onSurfaceVariantSummary, fontSize = 14.sp,
-            )
+            Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterStart) {
+                if (playing && !showArt) {
+                    PlayingBars(active = isPlayingNow, color = Accent)
+                } else {
+                    Text(
+                        leadingNumber.toString(),
+                        color = if (playing) Accent else colors.onSurfaceVariantSummary, fontSize = 14.sp,
+                    )
+                }
+            }
         }
         if (showArt) {
-            Artwork(trackArtUrl(track), Modifier.size(48.dp))
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Artwork(trackArtUrl(track), Modifier.fillMaxSize())
+                if (playing) {
+                    Box(
+                        Modifier.fillMaxSize().clip(CoverShapeSmall).background(Color.Black.copy(alpha = 0.42f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PlayingBars(active = isPlayingNow, color = Color.White)
+                    }
+                }
+            }
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
@@ -288,7 +360,7 @@ fun PillButton(
 @Composable
 fun SectionHeader(title: String, modifier: Modifier = Modifier, action: String? = null, onAction: () -> Unit = {}) {
     val colors = MiuixTheme.colorScheme
-    Row(modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, modifier = Modifier.weight(1f))
         if (action != null) {
             Text(

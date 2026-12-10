@@ -2,6 +2,7 @@ package top.finall.spindle.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import com.aritxonly.teak.common.chrome.TeakTopGlassButton
 import top.finall.spindle.data.LibrarySnapshot
 import top.finall.spindle.data.SyncState
 import top.finall.spindle.data.evaluate
+import top.finall.spindle.playback.DownloadState
 import top.finall.spindle.ui.Accent
 import top.finall.spindle.ui.Route
 import top.finall.spindle.ui.SpindleIcons
@@ -44,6 +46,7 @@ import top.finall.spindle.ui.components.EmptyState
 import top.finall.spindle.ui.components.Glyph
 import top.finall.spindle.ui.components.ListPage
 import top.finall.spindle.ui.components.SectionHeader
+import top.finall.spindle.ui.components.pressScale
 import top.finall.spindle.ui.components.trackArtUrl
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -114,29 +117,45 @@ fun HomeScreen() {
 @Composable
 private fun QuickActions(snap: LibrarySnapshot) {
     val app = appState()
+    val downloads by app.graph.downloads.states.collectAsState()
+    val favCount = remember(snap) { snap.tracks.values.count { it.favorite } }
+    val dlCount = remember(downloads) { downloads.values.count { it == DownloadState.Done } }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        QuickTile("随机播放", SpindleIcons.Shuffle, Modifier.weight(1f)) {
+        QuickTile(
+            label = "随机播放",
+            subtitle = if (snap.tracks.isEmpty()) "全部曲目" else "${snap.tracks.size} 首",
+            icon = SpindleIcons.Shuffle,
+            modifier = Modifier.weight(1f),
+        ) {
             app.graph.player.play(snap.tracks.values.toList(), shuffle = true)
         }
-        QuickTile("我喜欢", SpindleIcons.HeartFilled, Modifier.weight(1f)) { app.push(Route.Tracks(TrackListKind.Favorites)) }
-        QuickTile("已下载", SpindleIcons.Download, Modifier.weight(1f)) { app.push(Route.Tracks(TrackListKind.Downloaded)) }
+        QuickTile("我喜欢", "$favCount 首", SpindleIcons.HeartFilled, Modifier.weight(1f)) { app.push(Route.Tracks(TrackListKind.Favorites)) }
+        QuickTile("已下载", "$dlCount 首", SpindleIcons.Download, Modifier.weight(1f)) { app.push(Route.Tracks(TrackListKind.Downloaded)) }
     }
 }
 
 @Composable
-private fun QuickTile(label: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
+private fun QuickTile(label: String, subtitle: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
     val colors = MiuixTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
     Column(
-        modifier.clip(CardShape).background(colors.surfaceContainer).clickable(onClick = onClick).padding(14.dp),
+        modifier
+            .pressScale(interaction, 0.95f)
+            .clip(CardShape)
+            .background(colors.surfaceContainer)
+            .clickable(interaction, null, onClick = onClick)
+            .padding(14.dp),
     ) {
         Box(Modifier.size(34.dp).background(Accent.copy(alpha = 0.12f), CoverShapeSmall), contentAlignment = Alignment.Center) {
             Glyph(icon, Accent, size = 18.dp)
         }
         Spacer(Modifier.height(10.dp))
-        Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.onSurface)
+        Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(2.dp))
+        Text(subtitle, fontSize = 11.5.sp, color = colors.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
