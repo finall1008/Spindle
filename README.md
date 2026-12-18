@@ -1,6 +1,6 @@
 # 留声 Spindle
 
-一个连接 Emby 的 Android 音乐播放器，界面采用 HyperOS 风格。
+一个连接 Emby 的音乐播放器：Android 端采用 HyperOS 风格，macOS 端（见 [macos/](macos/)）使用原生 SwiftUI（macOS 26+）实现。
 
 ## 功能
 

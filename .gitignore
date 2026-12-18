@@ -8,3 +8,6 @@ keystore.properties
 signing/
 *.jks
 *.keystore
+macos/.build/
+macos/.swiftpm/
+macos/dist/
