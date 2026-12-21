@@ -12,7 +12,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -88,7 +87,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import coil3.compose.AsyncImage
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import top.finall.spindle.data.Track
 import top.finall.spindle.ui.Route
@@ -187,7 +185,7 @@ fun NowPlayingScreen(open: Boolean, onClose: () -> Unit, onVisibleChange: (Boole
             },
     ) {
         CompositionLocalProvider(LocalRevealProgress provides { reveal.value }) {
-            ArtBackground(t, playing = state.isPlaying)
+            ArtBackground(t)
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = ((reveal.value - 0.15f) / 0.5f).coerceIn(0f, 1f) }) {
                 NowPlayingContent(t, onClose)
             }
@@ -211,35 +209,16 @@ private fun Modifier.trailingFadingEdge(): Modifier = this
     }
 
 @Composable
-private fun ArtBackground(t: Track, playing: Boolean) {
+private fun ArtBackground(t: Track) {
     val url = trackArtUrl(t, 300)
-    val drift = remember { Animatable(0f) }
-    LaunchedEffect(playing) {
-        if (playing) while (isActive) {
-            drift.animateTo(drift.value + 360f, tween(28_000, easing = LinearEasing))
-            drift.snapTo(drift.value % 360f)
-        }
-    }
     val vivid = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.38f) }) }
     Box(Modifier.fillMaxSize().background(Color(0xFF16161A))) {
         Crossfade(url, animationSpec = tween(700), label = "bg") { u ->
-            Box(Modifier.fillMaxSize()) {
-                AsyncImage(
-                    model = u, contentDescription = null, contentScale = ContentScale.Crop,
-                    colorFilter = vivid,
-                    modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.55f; scaleY = 1.55f }.blur(110.dp),
-                )
-                AsyncImage(
-                    model = u, contentDescription = null, contentScale = ContentScale.Crop,
-                    colorFilter = vivid,
-                    modifier = Modifier.fillMaxSize().graphicsLayer {
-                        scaleX = 1.95f
-                        scaleY = 1.95f
-                        rotationZ = drift.value
-                        alpha = 0.42f
-                    }.blur(120.dp),
-                )
-            }
+            AsyncImage(
+                model = u, contentDescription = null, contentScale = ContentScale.Crop,
+                colorFilter = vivid,
+                modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.55f; scaleY = 1.55f }.blur(110.dp),
+            )
         }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)))
         Box(
