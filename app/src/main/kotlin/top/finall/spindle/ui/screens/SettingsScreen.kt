@@ -25,6 +25,7 @@ import top.finall.spindle.data.SyncInterval
 import top.finall.spindle.data.SyncState
 import top.finall.spindle.playback.PlaybackService
 import top.finall.spindle.ui.Accent
+import top.finall.spindle.ui.Route
 import top.finall.spindle.ui.appState
 import top.finall.spindle.ui.sheets.ConfirmDialog
 
@@ -105,6 +106,7 @@ fun SettingsScreen() {
                     )
                     val used = remember { runCatching { PlaybackService.cache(context, settings.cacheSizeMb).cacheSpace }.getOrDefault(0L) }
                     TeakSettingsValueRow("已缓存", "%.1f MB".format(used / 1024.0 / 1024.0))
+                    TeakSettingsActionRow("全局均衡器", trailing = settings.equalizer.summary) { app.push(Route.Equalizer) }
                     TeakSettingsDropdownRow(
                         title = "ReplayGain", description = "读取文件中的响度标签，统一音量",
                         options = listOf("关闭", "按曲目", "按专辑"),

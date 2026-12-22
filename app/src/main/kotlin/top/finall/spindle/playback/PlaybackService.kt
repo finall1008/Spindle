@@ -1,6 +1,7 @@
 package top.finall.spindle.playback
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -16,7 +17,11 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioOffloadSupport
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -63,10 +68,30 @@ data class SavedQueue(
 )
 
 @OptIn(UnstableApi::class)
+private class EqualizerRenderersFactory(
+    context: Context,
+    private val processor: EqualizerAudioProcessor,
+) : DefaultRenderersFactory(context) {
+    override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioTrackPlaybackParams: Boolean,
+    ): AudioSink {
+        return DefaultAudioSink.Builder(context)
+            .setAudioProcessors(arrayOf(processor))
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
+            .setAudioOffloadSupportProvider { _, _ -> AudioOffloadSupport.DEFAULT_UNSUPPORTED }
+            .build()
+    }
+}
+
+@OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
     private lateinit var graph: AppGraph
     private lateinit var exo: ExoPlayer
     private lateinit var player: QueuePlayer
+    private val equalizerProcessor = EqualizerAudioProcessor()
     private var session: MediaLibrarySession? = null
     private lateinit var browse: BrowseTree
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -92,7 +117,8 @@ class PlaybackService : MediaLibraryService() {
             .setUpstreamDataSourceFactory(streamFactory)
             .setCacheWriteDataSinkFactory(null)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-        exo = ExoPlayer.Builder(this)
+        equalizerProcessor.updateConfig(graph.settings.equalizer)
+        exo = ExoPlayer.Builder(this, EqualizerRenderersFactory(this, equalizerProcessor))
             .setMediaSourceFactory(DefaultMediaSourceFactory(cacheFactory))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
@@ -328,6 +354,7 @@ class PlaybackService : MediaLibraryService() {
                 .add(SessionCommand(CMD_RESHUFFLE, android.os.Bundle.EMPTY))
                 .add(SessionCommand(CMD_CLEAR, android.os.Bundle.EMPTY))
                 .add(SessionCommand(CMD_SEEK, android.os.Bundle.EMPTY))
+                .add(SessionCommand(CMD_EQUALIZER, android.os.Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(cmds)
@@ -343,6 +370,7 @@ class PlaybackService : MediaLibraryService() {
                 CMD_CLEAR -> { player.stop(); player.clearMediaItems(); saveNow() }
                 // 转码流被 Media3 标成「不可跳转」，控制端的 seekTo 会在本地被丢弃，所以走自定义命令
                 CMD_SEEK -> player.seekTo(args.getLong("position"))
+                CMD_EQUALIZER -> equalizerProcessor.updateConfig(graph.settings.equalizer)
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
@@ -370,6 +398,7 @@ class PlaybackService : MediaLibraryService() {
         const val CMD_RESHUFFLE = "spindle.reshuffle"
         const val CMD_CLEAR = "spindle.clear"
         const val CMD_SEEK = "spindle.seek"
+        const val CMD_EQUALIZER = "spindle.equalizer"
 
         /** 当前音频会话（同进程内给均衡器入口用）。 */
         @Volatile var audioSessionId: Int = 0

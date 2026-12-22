@@ -80,7 +80,6 @@ fun TrackMenuSheet() {
     val close = { app.trackMenu = null }
     val downloads by app.graph.downloads.states.collectAsState()
     val player by app.graph.player.state.collectAsState()
-    val context = androidx.compose.ui.platform.LocalContext.current
 
     MiuixBottomSheet(show = menu != null, onDismissRequest = close, sheetHeight = SheetHeight.MEDIUM, contentFadeHeight = 8.dp) { pad ->
         LazyColumn(contentPadding = pad) {
@@ -118,12 +117,8 @@ fun TrackMenuSheet() {
                     }
                     SheetAction(SpindleIcons.Equalizer, "均衡器") {
                         close()
-                        val intent = android.content.Intent(android.media.audiofx.AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
-                            putExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, top.finall.spindle.playback.PlaybackService.audioSessionId)
-                            putExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
-                            putExtra(android.media.audiofx.AudioEffect.EXTRA_CONTENT_TYPE, android.media.audiofx.AudioEffect.CONTENT_TYPE_MUSIC)
-                        }
-                        runCatching { context.startActivity(intent) }.onFailure { app.toast("系统没有可用的均衡器") }
+                        app.nowPlayingOpen = false
+                        app.push(Route.Equalizer)
                     }
                 }
                 if (m.playlistId != null && m.playlistIndex != null) {

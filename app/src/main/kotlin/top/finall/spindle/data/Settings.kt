@@ -94,6 +94,21 @@ class Settings(context: Context) {
         get() = rgFallbackState.intValue
         set(v) { rgFallbackState.intValue = v; prefs.edit().putInt("rg_fallback", v).apply() }
 
+    private var equalizerState by mutableStateOf(loadEqualizer())
+    /** 全局均衡器：10 段增益 + 全局增益，持久化并在所有播放中生效。 */
+    var equalizer: EqualizerConfig
+        get() = equalizerState
+        set(v) {
+            val normalized = v.normalized()
+            equalizerState = normalized
+            prefs.edit().putString("equalizer", json.encodeToString(normalized)).apply()
+        }
+
+    private fun loadEqualizer(): EqualizerConfig {
+        val raw = prefs.getString("equalizer", null) ?: return EqualizerConfig()
+        return runCatching { json.decodeFromString<EqualizerConfig>(raw).normalized() }.getOrDefault(EqualizerConfig())
+    }
+
     /** 首页「固定的歌单」，按固定顺序。Emby 歌单存 ID，智能歌单存「smart:<id>」。 */
     var pinnedPlaylists by mutableStateOf(
         prefs.getString("pinned_playlists", null)?.split('\n')?.filter { it.isNotBlank() } ?: emptyList(),

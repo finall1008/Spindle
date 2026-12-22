@@ -21,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import top.finall.spindle.data.EmbyClient
+import top.finall.spindle.data.EqualizerConfig
 import top.finall.spindle.data.LibraryRepository
 import top.finall.spindle.data.ServerSession
 import top.finall.spindle.data.Settings
@@ -44,6 +45,12 @@ class AppGraph private constructor(val context: Context) {
     val downloads = top.finall.spindle.playback.Downloads(context, http, client)
     val smart = top.finall.spindle.data.SmartPlaylistStore(context)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    /** 保存全局均衡器设置并通知正在运行的播放服务立即应用。 */
+    fun setEqualizer(config: EqualizerConfig) {
+        settings.equalizer = config
+        player.refreshEqualizer()
+    }
 
     fun onLoggedIn(session: ServerSession) {
         settings.saveSession(session)
@@ -73,7 +80,7 @@ class AppGraph private constructor(val context: Context) {
 }
 
 object BuildInfo {
-    const val VERSION = "0.3.2"
+    const val VERSION = "0.3.3"
 }
 
 class SpindleApp : Application(), SingletonImageLoader.Factory, Configuration.Provider {

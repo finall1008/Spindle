@@ -172,5 +172,10 @@ class PlayerConnection(private val context: Context) {
         if (i + 1 < c.mediaItemCount) c.removeMediaItems(i + 1, c.mediaItemCount)
     }
 
+    /** 均衡器配置已更新到 settings 后，让播放服务同步一份快照。 */
+    fun refreshEqualizer() = withController {
+        it.sendCustomCommand(SessionCommand(PlaybackService.CMD_EQUALIZER, Bundle.EMPTY), Bundle.EMPTY)
+    }
+
     fun stopAndClear() = withController { it.sendCustomCommand(SessionCommand(PlaybackService.CMD_CLEAR, Bundle.EMPTY), Bundle.EMPTY) }
 }

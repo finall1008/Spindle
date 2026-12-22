@@ -53,6 +53,7 @@ import top.finall.spindle.ui.nowplaying.PlayingDisc
 import top.finall.spindle.ui.nowplaying.NowPlayingScreen
 import top.finall.spindle.ui.screens.AlbumScreen
 import top.finall.spindle.ui.screens.ArtistScreen
+import top.finall.spindle.ui.screens.EqualizerScreen
 import top.finall.spindle.ui.screens.GenreScreen
 import top.finall.spindle.ui.screens.HomeScreen
 import top.finall.spindle.ui.screens.LibraryScreen
@@ -126,6 +127,7 @@ private fun MainShell(app: AppState, onNowPlayingVisibleChange: (Boolean) -> Uni
                     is Route.Tracks -> TrackListScreen(target.kind)
                     Route.Search -> SearchScreen()
                     Route.Settings -> SettingsScreen()
+                    Route.Equalizer -> EqualizerScreen()
                 }
             }
         }

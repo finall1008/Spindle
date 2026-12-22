@@ -18,6 +18,7 @@ sealed interface Route {
     data class Tracks(val kind: TrackListKind) : Route
     data object Search : Route
     data object Settings : Route
+    data object Equalizer : Route
 }
 
 enum class TrackListKind(val title: String) { Favorites("我喜欢"), RecentlyAdded("最近添加"), MostPlayed("最常播放"), RecentlyPlayed("最近播放"), Downloaded("已下载") }
