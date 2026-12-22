@@ -11,8 +11,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.finall.spindle.playback.EqualizerAudioProcessor
 import top.finall.spindle.playback.EqualizerDsp
+import top.finall.spindle.playback.planGainDb
 import top.finall.spindle.playback.sessionBoostDb
-import top.finall.spindle.playback.splitGainDb
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -146,8 +146,8 @@ class EqualizerTest {
         val rock = EqualizerConfig(enabled = true).withPreset(EqualizerPreset.Rock)
         val eqPeak = EqualizerDsp.peakEqBoostDb(rock, rate)
         fun level(db: Float): Double {
-            val split = splitGainDb(db, eqPeak, 30f)
-            dsp.setConfig(rock, split.pcmPreampDb)
+            val plan = planGainDb(db, 0f, eqPeak, 30f, sessionReady = true)
+            dsp.setConfig(rock, plan.pcmPreampDb)
             var squares = 0.0
             // 同一段低音叠加中高频，分块送入，切换增益时保留滤波和限幅状态。
             repeat(100) { block ->
@@ -163,7 +163,7 @@ class EqualizerTest {
                     if (block >= 50) squares += sample * sample
                 }
             }
-            return sqrt(squares / rate) * 10.0.pow(split.sessionBoostDb / 20.0)
+            return sqrt(squares / rate) * 10.0.pow(plan.linearSessionBoostDb / 20.0)
         }
         val base = level(0f)
         for (step in 1..24) {
@@ -174,25 +174,39 @@ class EqualizerTest {
     }
 
     @Test
-    fun sessionBoostAndSplitGainStayWithinMixerHeadroom() {
+    fun gainPlanCoversHeadroomBluetoothAndReplayGain() {
         assertEquals(0f, sessionBoostDb(-5f, 20f))
         assertEquals(0f, sessionBoostDb(12f, 0f))
         assertEquals(0f, sessionBoostDb(12f, Float.NaN))
         assertEquals(3.5f, sessionBoostDb(12f, 4.9f))
         assertEquals(5f, sessionBoostDb(5f, 20f))
 
-        // 重低音预设在 0 dB 全局增益下，有余量时把 EQ 峰值提升交给会话，PCM 预留负前级
+        // 重低音预设在 0 dB 全局增益下，有余量时把 EQ 峰值提升交给线性会话，PCM 预留负前级
         val bass = EqualizerConfig(enabled = true).withPreset(EqualizerPreset.Bass)
         val eqPeak = EqualizerDsp.peakEqBoostDb(bass)
         assertTrue("bass eq peak should be > 7 dB: $eqPeak", eqPeak > 7f && eqPeak < 10f)
-        val split = splitGainDb(0f, eqPeak, 20f)
-        assertTrue("session should absorb EQ boost: ${split.sessionBoostDb}", split.sessionBoostDb >= 7.5f)
-        assertEquals(-split.sessionBoostDb, split.pcmPreampDb, 0.001f)
+        val withHeadroom = planGainDb(0f, 0f, eqPeak, 20f, sessionReady = true)
+        assertTrue("session should absorb EQ boost: ${withHeadroom.linearSessionBoostDb}", withHeadroom.linearSessionBoostDb >= 7.5f)
+        assertEquals(0f, withHeadroom.loudnessBoostDb, 0.001f)
+        assertEquals(-withHeadroom.linearSessionBoostDb, withHeadroom.pcmPreampDb, 0.001f)
 
-        // 0 余量回退时全部增益留在 PCM
-        val fallback = splitGainDb(5f, eqPeak, 0f)
-        assertEquals(0f, fallback.sessionBoostDb, 0.001f)
-        assertEquals(5f, fallback.pcmPreampDb, 0.001f)
+        // 蓝牙绝对音量（0 余量）下正增益交给 LoudnessEnhancer，不送入 PCM 限幅器抵消
+        val bluetooth = planGainDb(8f, 0f, eqPeak, 0f, sessionReady = true)
+        assertEquals(0f, bluetooth.linearSessionBoostDb, 0.001f)
+        assertEquals(8f, bluetooth.loudnessBoostDb, 0.001f)
+        assertEquals(0f, bluetooth.pcmPreampDb, 0.001f)
+
+        // ReplayGain -8 dB 与 +10 dB 全局增益合并为净 +2 dB，蓝牙下交给 LoudnessEnhancer
+        val rgMerged = planGainDb(10f, -8f, 0f, 0f, sessionReady = true)
+        assertEquals(0f, rgMerged.linearSessionBoostDb, 0.001f)
+        assertEquals(2f, rgMerged.loudnessBoostDb, 0.001f)
+        assertEquals(0f, rgMerged.pcmPreampDb, 0.001f)
+
+        // 仅开启 ReplayGain 衰减（EQ 关闭）时，DSP 仍生效执行衰减
+        val dsp = EqualizerDsp()
+        dsp.configure(48_000, 1)
+        dsp.setConfig(EqualizerConfig(enabled = false), pcmPreampDb = -6f)
+        assertTrue(dsp.isActive)
     }
 
     @Test

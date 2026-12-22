@@ -284,10 +284,14 @@ class PlaybackService : MediaLibraryService() {
         return MediaItems.build(graph.client, track, mediaId, graph.client.streamUrl(track.id, bitrate))
     }
 
-    /** 从音频文件标签读取 ReplayGain（FLAC/OGG 的 Vorbis 注释、MP3 的 ID3 TXXX），通过音量衰减实现。 */
+    /** 从音频文件标签读取 ReplayGain（FLAC/OGG 的 Vorbis 注释、MP3 的 ID3 TXXX），并入均衡器/会话增益链路。 */
     private fun applyReplayGain(tracks: Tracks) {
+        exo.volume = 1f
         val mode = graph.settings.replayGainMode
-        if (mode == 0) { exo.volume = 1f; return }
+        if (mode == 0) {
+            sessionGain.updateReplayGain(0f)
+            return
+        }
         val tags = HashMap<String, String>()
         for (group in tracks.groups) {
             if (group.type != C.TRACK_TYPE_AUDIO) continue
@@ -304,9 +308,10 @@ class PlaybackService : MediaLibraryService() {
         val key = if (mode == 2) "REPLAYGAIN_ALBUM_GAIN" else "REPLAYGAIN_TRACK_GAIN"
         val gain = (tags[key] ?: tags["REPLAYGAIN_TRACK_GAIN"])
             ?.replace("dB", "", ignoreCase = true)?.trim()?.toFloatOrNull()
-        val db = (gain ?: graph.settings.replayGainFallbackDb.toFloat()) + graph.settings.replayGainPreampDb
-        // 播放器音量只能衰减，正增益按 0 dB 处理
-        exo.volume = Math.pow(10.0, (db.coerceAtMost(0f) / 20.0)).toFloat()
+        // 标准 ReplayGain 标签基于 -18 LUFS，偏移 +4 dB 对齐主流流媒体的 -14 LUFS
+        val baseDb = if (gain != null) gain + REPLAYGAIN_TARGET_OFFSET_DB else graph.settings.replayGainFallbackDb.toFloat()
+        val db = baseDb + graph.settings.replayGainPreampDb
+        sessionGain.updateReplayGain(db)
     }
 
     private fun isMetered(): Boolean {
@@ -375,7 +380,10 @@ class PlaybackService : MediaLibraryService() {
                 CMD_CLEAR -> { player.stop(); player.clearMediaItems(); saveNow() }
                 // 转码流被 Media3 标成「不可跳转」，控制端的 seekTo 会在本地被丢弃，所以走自定义命令
                 CMD_SEEK -> player.seekTo(args.getLong("position"))
-                CMD_EQUALIZER -> sessionGain.update(graph.settings.equalizer)
+                CMD_EQUALIZER -> {
+                    sessionGain.update(graph.settings.equalizer)
+                    applyReplayGain(exo.currentTracks)
+                }
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
@@ -404,6 +412,7 @@ class PlaybackService : MediaLibraryService() {
         const val CMD_CLEAR = "spindle.clear"
         const val CMD_SEEK = "spindle.seek"
         const val CMD_EQUALIZER = "spindle.equalizer"
+        private const val REPLAYGAIN_TARGET_OFFSET_DB = 4f
 
         /** 当前音频会话（同进程内给均衡器入口用）。 */
         @Volatile var audioSessionId: Int = 0

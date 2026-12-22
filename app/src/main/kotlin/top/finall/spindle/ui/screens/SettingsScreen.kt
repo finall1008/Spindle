@@ -110,14 +110,15 @@ fun SettingsScreen() {
                     TeakSettingsDropdownRow(
                         title = "ReplayGain", description = "读取文件中的响度标签，统一音量",
                         options = listOf("关闭", "按曲目", "按专辑"),
-                        selected = settings.replayGainMode, onSelected = { settings.replayGainMode = it },
+                        selected = settings.replayGainMode,
+                        onSelected = { settings.replayGainMode = it; graph.player.refreshEqualizer() },
                     )
                     if (settings.replayGainMode != 0) {
                         val gains = listOf(-12, -9, -6, -3, 0)
                         TeakSettingsDropdownRow(
                             title = "无标签时的增益", options = gains.map { "$it dB" },
                             selected = gains.indexOf(settings.replayGainFallbackDb).coerceAtLeast(0),
-                            onSelected = { settings.replayGainFallbackDb = gains[it] },
+                            onSelected = { settings.replayGainFallbackDb = gains[it]; graph.player.refreshEqualizer() },
                         )
                     }
                     TeakSettingsSwitchRow("向服务器上报播放", "更新 Emby 中的播放次数与最近播放", settings.reportPlayback) { settings.updateReport(it) }

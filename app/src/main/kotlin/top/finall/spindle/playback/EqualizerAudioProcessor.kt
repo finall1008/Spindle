@@ -26,7 +26,10 @@ class EqualizerAudioProcessor : BaseAudioProcessor() {
     private var applied: Snapshot? = null
     private var scratch = FloatArray(0)
 
-    fun updateConfig(value: EqualizerConfig, pcmPreampDb: Float = value.normalized().preampDb) {
+    fun updateConfig(
+        value: EqualizerConfig,
+        pcmPreampDb: Float = if (value.enabled) value.normalized().preampDb else 0f,
+    ) {
         val normalized = value.normalized()
         snapshot = Snapshot(normalized, if (pcmPreampDb.isFinite()) pcmPreampDb else 0f)
     }

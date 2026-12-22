@@ -96,7 +96,7 @@ class EqualizerDsp {
         resetState()
     }
 
-    fun setConfig(config: EqualizerConfig, pcmPreampDb: Float = config.preampDb) {
+    fun setConfig(config: EqualizerConfig, pcmPreampDb: Float = if (config.enabled) config.preampDb else 0f) {
         val normalized = config.normalized()
         val effectivePreampDb = if (pcmPreampDb.isFinite()) pcmPreampDb else 0f
         targetPreamp = 10.0.pow(effectivePreampDb / 20.0)
@@ -105,7 +105,7 @@ class EqualizerDsp {
         for (band in 0 until bands) {
             val gainDb = normalized.gains[band]
             val frequency = EqualizerBands.frequencies[band].toDouble()
-            val runs = abs(gainDb) > 0.01f && frequency < sampleRate * 0.45
+            val runs = normalized.enabled && abs(gainDb) > 0.01f && frequency < sampleRate * 0.45
             if (runs && !activeBands[band]) clearBandState(band)
             activeBands[band] = runs
             if (!runs) continue
@@ -125,7 +125,7 @@ class EqualizerDsp {
         }
 
         val wasActive = isActive
-        isActive = normalized.enabled && (anyBand || abs(effectivePreampDb) > 0.001f)
+        isActive = anyBand || abs(effectivePreampDb) > 0.001f
         if (!wasActive && isActive) {
             resetState()
             currentPreamp = targetPreamp

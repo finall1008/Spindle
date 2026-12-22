@@ -10,38 +10,72 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.audiofx.DynamicsProcessing
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import top.finall.spindle.data.EqualizerConfig
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
-internal data class GainSplit(
-    val sessionBoostDb: Float,
+internal data class GainPlan(
+    /** 走系统混音器余量的纯线性会话增益（DynamicsProcessing inputGain，dB）。 */
+    val linearSessionBoostDb: Float,
+    /** 无系统余量时走原生响度增强的正增益（LoudnessEnhancer targetGain，dB）。 */
+    val loudnessBoostDb: Float,
+    /** 留在 PCM 端的前级增益（dB，通常 <= 0，仅在音效不可用时回退正增益）。 */
     val pcmPreampDb: Float,
 )
 
 /**
- * 留 1 dB 峰值余量，按 0.5 dB 步长向下取整计算会话可承担的正增益。
- * 优先把「用户全局增益 + EQ 频段峰值提升」一并交给会话，PCM 端预留对应负前级，
- * 避免 EQ 频段提升先在 PCM 端超 0 dBFS 触发限幅与抽吸。
+ * 统一规划「用户全局增益 + ReplayGain + EQ 频段峰值」的三段分配：
+ * 1. 有系统混音器余量时（外放、有线、USB 非满音量）：优先用纯线性会话增益吸收，PCM 预留负前级，完全无损。
+ * 2. 无系统余量时（蓝牙绝对音量、系统满音量）：剩余正前级交给原生 LoudnessEnhancer，
+ *    避免送入 PCM 峰值限幅器后被 1:1 抵消导致音量上不去。
+ * 3. 两种会话音效都不可用时，安全回退到 PCM 前级与 5 ms 真前瞻限幅。
  */
-internal fun splitGainDb(
+internal fun planGainDb(
     requestedPreampDb: Float,
+    replayGainDb: Float,
     eqPeakBoostDb: Float,
     headroomDb: Float,
-): GainSplit {
+    sessionReady: Boolean,
+    allowLoudnessEnhancer: Boolean = true,
+): GainPlan {
     val safePreamp = if (requestedPreampDb.isFinite()) requestedPreampDb else 0f
+    val safeRg = if (replayGainDb.isFinite()) replayGainDb else 0f
     val safeEqPeak = if (eqPeakBoostDb.isFinite()) eqPeakBoostDb.coerceAtLeast(0f) else 0f
-    val desiredSession = (safePreamp + safeEqPeak).coerceAtLeast(0f)
-    val boost = sessionBoostDb(desiredSession, headroomDb)
-    return GainSplit(
-        sessionBoostDb = boost,
-        pcmPreampDb = safePreamp - boost,
+    val totalPreamp = safePreamp + safeRg
+
+    if (!sessionReady) {
+        // 首次建立 AudioTrack 前不预先叠加正增益，避免缓冲中的音频被放大两次。
+        return GainPlan(
+            linearSessionBoostDb = 0f,
+            loudnessBoostDb = 0f,
+            pcmPreampDb = minOf(0f, totalPreamp),
+        )
+    }
+
+    val desiredLinear = (totalPreamp + safeEqPeak).coerceAtLeast(0f)
+    val linearBoost = sessionBoostDb(desiredLinear, headroomDb)
+    val afterLinear = totalPreamp - linearBoost
+
+    if (afterLinear > 0f && allowLoudnessEnhancer) {
+        return GainPlan(
+            linearSessionBoostDb = linearBoost,
+            loudnessBoostDb = afterLinear,
+            pcmPreampDb = 0f,
+        )
+    }
+
+    return GainPlan(
+        linearSessionBoostDb = linearBoost,
+        loudnessBoostDb = 0f,
+        pcmPreampDb = afterLinear,
     )
 }
 
-/** 留 1 dB 峰值余量，按滑块的 0.5 dB 步长向下取整，剩余部分交给 PCM。 */
+/** 留 1 dB 峰值余量，按滑块的 0.5 dB 步长向下取整，剩余部分交给后续链路。 */
 internal fun sessionBoostDb(requestedDb: Float, headroomDb: Float): Float {
     if (!headroomDb.isFinite() || !requestedDb.isFinite()) return 0f
     val available = floor((headroomDb - 1f) * 2f) / 2f
@@ -56,9 +90,12 @@ internal class SessionGain(private val context: Context, private val processor: 
     private val music = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
     private var config = EqualizerConfig()
+    private var replayGainDb = 0f
     private var sessionId = 0
-    private var effect: DynamicsProcessing? = null
-    private var appliedDb = 0f
+    private var dynamics: DynamicsProcessing? = null
+    private var appliedLinearDb = 0f
+    private var loudness: LoudnessEnhancer? = null
+    private var appliedLoudnessMb = 0
 
     private val volumeObserver = object : ContentObserver(handler) {
         override fun onChange(selfChange: Boolean) = refresh()
@@ -86,7 +123,7 @@ internal class SessionGain(private val context: Context, private val processor: 
 
     fun attach(id: Int) {
         if (id <= 0 || sessionId == id) return
-        releaseEffect()
+        releaseEffects()
         sessionId = id
         refresh()
     }
@@ -96,11 +133,18 @@ internal class SessionGain(private val context: Context, private val processor: 
         refresh()
     }
 
+    fun updateReplayGain(db: Float) {
+        val next = if (db.isFinite()) db else 0f
+        if (replayGainDb == next) return
+        replayGainDb = next
+        refresh()
+    }
+
     private fun headroomDb(): Float = runCatching {
         val stream = AudioManager.STREAM_MUSIC
         val volume = audio.getStreamVolume(stream)
         if (audio.isVolumeFixed || volume == 0) return 0f
-        // 蓝牙绝对音量可能在耳机端衰减，不能把它当作混音器余量；
+        // 蓝牙绝对音量在耳机端衰减，不能把系统音量档位当作混音器余量；
         // 扬声器、有线耳机与 USB 音频走系统混音器衰减，可安全利用余量。
         val outputs = audio.getAudioDevicesForAttributes(music)
         outputs.minOfOrNull { device ->
@@ -122,46 +166,87 @@ internal class SessionGain(private val context: Context, private val processor: 
     }.getOrDefault(0f)
 
     fun refresh() {
-        if (!config.enabled) {
-            releaseEffect()
-            processor.updateConfig(config, 0f)
-            return
-        }
-        val eqPeak = EqualizerDsp.peakEqBoostDb(config)
-        val split = if (sessionId > 0) {
-            splitGainDb(config.preampDb, eqPeak, headroomDb())
+        val eqPreamp = if (config.enabled) config.preampDb else 0f
+        val eqPeak = if (config.enabled) EqualizerDsp.peakEqBoostDb(config) else 0f
+        val ready = sessionId > 0
+        val plan = planGainDb(
+            requestedPreampDb = eqPreamp,
+            replayGainDb = replayGainDb,
+            eqPeakBoostDb = eqPeak,
+            headroomDb = if (ready) headroomDb() else 0f,
+            sessionReady = ready,
+        )
+
+        applyLinearSessionGain(plan.linearSessionBoostDb)
+
+        val totalPreamp = eqPreamp + replayGainDb
+        val remainingAfterLinear = totalPreamp - appliedLinearDb
+        val targetLoudnessDb = if (ready && remainingAfterLinear > 0f) remainingAfterLinear else 0f
+        applyLoudnessEnhancer(targetLoudnessDb)
+
+        val appliedLoudnessDb = appliedLoudnessMb / 100f
+        val actualPcmDb = if (ready) {
+            totalPreamp - appliedLinearDb - appliedLoudnessDb
         } else {
-            // 首次建立 AudioTrack 前不预先叠加正增益，避免缓冲中的音频被放大两次。
-            GainSplit(sessionBoostDb = 0f, pcmPreampDb = minOf(0f, config.preampDb))
+            minOf(0f, totalPreamp)
         }
-
-        if (split.sessionBoostDb <= 0f) {
-            releaseEffect()
-        } else if (split.sessionBoostDb != appliedDb) {
-            try {
-                val fx = effect ?: DynamicsProcessing(
-                    0, sessionId,
-                    DynamicsProcessing.Config.Builder(
-                        DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION, 2,
-                        false, 0, false, 0, false, 0, false,
-                    ).build(),
-                ).also { effect = it }
-                fx.setInputGainAllChannelsTo(split.sessionBoostDb)
-                check(fx.setEnabled(true) == 0)
-                appliedDb = split.sessionBoostDb
-            } catch (_: RuntimeException) {
-                releaseEffect()
-            }
-        }
-
-        val actualPcmDb = if (sessionId > 0) config.preampDb - appliedDb else minOf(0f, config.preampDb)
         processor.updateConfig(config, actualPcmDb)
     }
 
-    private fun releaseEffect() {
-        effect?.release()
-        effect = null
-        appliedDb = 0f
+    private fun applyLinearSessionGain(boostDb: Float) {
+        if (boostDb <= 0f || sessionId <= 0) {
+            releaseDynamics()
+            return
+        }
+        if (boostDb == appliedLinearDb && dynamics != null) return
+        try {
+            val fx = dynamics ?: DynamicsProcessing(
+                0, sessionId,
+                DynamicsProcessing.Config.Builder(
+                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION, 2,
+                    false, 0, false, 0, false, 0, false,
+                ).build(),
+            ).also { dynamics = it }
+            fx.setInputGainAllChannelsTo(boostDb)
+            check(fx.setEnabled(true) == 0)
+            appliedLinearDb = boostDb
+        } catch (_: RuntimeException) {
+            releaseDynamics()
+        }
+    }
+
+    private fun applyLoudnessEnhancer(boostDb: Float) {
+        val targetMb = (boostDb * 100f).roundToInt().coerceAtLeast(0)
+        if (targetMb <= 0 || sessionId <= 0) {
+            releaseLoudness()
+            return
+        }
+        if (targetMb == appliedLoudnessMb && loudness != null) return
+        try {
+            val fx = loudness ?: LoudnessEnhancer(sessionId).also { loudness = it }
+            fx.setTargetGain(targetMb)
+            check(fx.setEnabled(true) == 0)
+            appliedLoudnessMb = targetMb
+        } catch (_: RuntimeException) {
+            releaseLoudness()
+        }
+    }
+
+    private fun releaseDynamics() {
+        runCatching { dynamics?.release() }
+        dynamics = null
+        appliedLinearDb = 0f
+    }
+
+    private fun releaseLoudness() {
+        runCatching { loudness?.release() }
+        loudness = null
+        appliedLoudnessMb = 0
+    }
+
+    private fun releaseEffects() {
+        releaseDynamics()
+        releaseLoudness()
     }
 
     fun release() {
@@ -169,7 +254,7 @@ internal class SessionGain(private val context: Context, private val processor: 
         runCatching { context.unregisterReceiver(volumeReceiver) }
         audio.unregisterAudioDeviceCallback(devices)
         sessionId = 0
-        releaseEffect()
+        releaseEffects()
     }
 
     private companion object {
