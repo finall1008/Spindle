@@ -92,6 +92,7 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var exo: ExoPlayer
     private lateinit var player: QueuePlayer
     private val equalizerProcessor = EqualizerAudioProcessor()
+    private lateinit var sessionGain: SessionGain
     private var session: MediaLibrarySession? = null
     private lateinit var browse: BrowseTree
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -117,7 +118,8 @@ class PlaybackService : MediaLibraryService() {
             .setUpstreamDataSourceFactory(streamFactory)
             .setCacheWriteDataSinkFactory(null)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-        equalizerProcessor.updateConfig(graph.settings.equalizer)
+        sessionGain = SessionGain(this, equalizerProcessor)
+        sessionGain.update(graph.settings.equalizer)
         exo = ExoPlayer.Builder(this, EqualizerRenderersFactory(this, equalizerProcessor))
             .setMediaSourceFactory(DefaultMediaSourceFactory(cacheFactory))
             .setAudioAttributes(
@@ -165,6 +167,7 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) sessionGain.refresh()
                 scheduleSave()
                 val item = exo.currentMediaItem ?: return
                 if (isPlaying && reporting?.trackId != MediaItems.trackIdOf(item.mediaId)) startReporting(item)
@@ -210,6 +213,7 @@ class PlaybackService : MediaLibraryService() {
 
     /** 让系统 / 第三方均衡器挂到我们的音频会话上。 */
     private fun openEffectSession(id: Int) {
+        sessionGain.attach(id)
         audioSessionId = id
         sendBroadcast(Intent(android.media.audiofx.AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION).apply {
             putExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, id)
@@ -227,6 +231,7 @@ class PlaybackService : MediaLibraryService() {
         reporting?.let { report("Stopped", it, exo.currentPosition) }
         progressJob?.cancel()
         session?.run { release(); session = null }
+        sessionGain.release()
         exo.release()
         scope.cancel()
         super.onDestroy()
@@ -370,7 +375,7 @@ class PlaybackService : MediaLibraryService() {
                 CMD_CLEAR -> { player.stop(); player.clearMediaItems(); saveNow() }
                 // 转码流被 Media3 标成「不可跳转」，控制端的 seekTo 会在本地被丢弃，所以走自定义命令
                 CMD_SEEK -> player.seekTo(args.getLong("position"))
-                CMD_EQUALIZER -> equalizerProcessor.updateConfig(graph.settings.equalizer)
+                CMD_EQUALIZER -> sessionGain.update(graph.settings.equalizer)
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }

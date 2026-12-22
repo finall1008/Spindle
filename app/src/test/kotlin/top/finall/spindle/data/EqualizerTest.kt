@@ -11,6 +11,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.finall.spindle.playback.EqualizerAudioProcessor
 import top.finall.spindle.playback.EqualizerDsp
+import top.finall.spindle.playback.sessionBoostDb
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -139,7 +140,8 @@ class EqualizerTest {
         dsp.configure(rate, 2)
         val rock = EqualizerConfig(enabled = true).withPreset(EqualizerPreset.Rock)
         fun level(db: Float): Double {
-            dsp.setConfig(rock.withPreamp(db))
+            val boost = sessionBoostDb(db, 30f)
+            dsp.setConfig(rock.withPreamp(db - boost))
             var squares = 0.0
             // 同一段低音叠加中高频，分块送入，切换增益时保留滤波和限幅状态。
             repeat(100) { block ->
@@ -155,13 +157,46 @@ class EqualizerTest {
                     if (block >= 50) squares += sample * sample
                 }
             }
-            return sqrt(squares / rate)
+            return sqrt(squares / rate) * 10.0.pow(boost / 20.0)
         }
         val base = level(0f)
-        val boosted = level(5f)
-        val maximum = level(12f)
-        assertTrue("0 / +5 / +12 dB: $base / $boosted / $maximum", boosted > base * 1.12 && maximum > boosted)
+        for (step in 1..24) {
+            val db = step * 0.5f
+            assertEquals("gain $db", 10.0.pow(db / 20.0), level(db) / base, 0.01)
+        }
         assertEquals(base, level(0f), 0.005)
+    }
+
+    @Test
+    fun sessionBoostStaysWithinMixerHeadroom() {
+        assertEquals(0f, sessionBoostDb(-5f, 20f))
+        assertEquals(0f, sessionBoostDb(12f, 0f))
+        assertEquals(0f, sessionBoostDb(12f, Float.NaN))
+        assertEquals(3.5f, sessionBoostDb(12f, 4.9f))
+        assertEquals(5f, sessionBoostDb(5f, 20f))
+    }
+
+    @Test
+    fun pcmFallbackPreservesTwoToneWaveformUnderOverload() {
+        val rate = 48_000
+        val dsp = EqualizerDsp()
+        dsp.configure(rate, 1)
+        val source = FloatArray(rate) { i ->
+            val t = 2 * PI * i / rate
+            (0.65 * sin(60 * t) + 0.34 * sin(997 * t)).toFloat()
+        }
+        for (db in listOf(5f, 8f, 12f)) {
+            dsp.setConfig(EqualizerConfig(enabled = true, preampDb = db))
+            val output = source.copyOf()
+            dsp.processInterleaved(output, rate)
+            assertTrue(output.all { abs(it) <= 0.9801f })
+            val tail = rate / 2 until rate
+            val scale = tail.sumOf { output[it].toDouble() * source[it] } /
+                tail.sumOf { source[it].toDouble() * source[it] }
+            val error = tail.sumOf { (output[it] - scale * source[it]).pow(2) }
+            val power = tail.sumOf { output[it].toDouble().pow(2) }
+            assertTrue("residual at $db dB: ${sqrt(error / power)}", sqrt(error / power) < 0.005)
+        }
     }
 
     @Test
@@ -178,7 +213,7 @@ class EqualizerTest {
         dsp.processInterleaved(samples, frames)
 
         val linear = 10.0.pow(6.0 / 20.0).toFloat()
-        assertTrue("transient should be soft limited below full scale", samples[100] <= 1f && samples[100] > 0.9f)
+        assertTrue("transient should be limited below full scale", samples[100] <= 1f && samples[100] > 0.9f)
         var laterPeak = 0f
         for (i in 1_000 until 2_000) {
             if (abs(samples[i]) > laterPeak) laterPeak = abs(samples[i])
