@@ -133,6 +133,38 @@ class EqualizerTest {
     }
 
     @Test
+    fun positiveGainStillRaisesLoudBassMixDuringPlayback() {
+        val rate = 48_000
+        val dsp = EqualizerDsp()
+        dsp.configure(rate, 2)
+        val rock = EqualizerConfig(enabled = true).withPreset(EqualizerPreset.Rock)
+        fun level(db: Float): Double {
+            dsp.setConfig(rock.withPreamp(db))
+            var squares = 0.0
+            // 同一段低音叠加中高频，分块送入，切换增益时保留滤波和限幅状态。
+            repeat(100) { block ->
+                val samples = FloatArray(960) { i ->
+                    val t = 2 * PI * (block * 480 + i / 2) / rate
+                    val mix = 0.48 * sin(60 * t) + 0.25 * sin(93 * t) +
+                        0.15 * sin(880 * t) + 0.1 * sin(3100 * t)
+                    (if (i % 2 == 0) mix else mix * 0.8).toFloat()
+                }
+                dsp.processInterleaved(samples, 480)
+                for (sample in samples) {
+                    assertTrue(abs(sample) <= 1f)
+                    if (block >= 50) squares += sample * sample
+                }
+            }
+            return sqrt(squares / rate)
+        }
+        val base = level(0f)
+        val boosted = level(5f)
+        val maximum = level(12f)
+        assertTrue("0 / +5 / +12 dB: $base / $boosted / $maximum", boosted > base * 1.12 && maximum > boosted)
+        assertEquals(base, level(0f), 0.005)
+    }
+
+    @Test
     fun isolatedTransientDoesNotPumpBass() {
         val sr = 48_000
         val frames = 4_800

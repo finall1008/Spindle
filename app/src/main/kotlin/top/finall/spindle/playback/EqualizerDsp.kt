@@ -8,6 +8,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /**
@@ -39,7 +40,11 @@ class EqualizerDsp {
     private var overloadAlpha = 0.0
     private var releaseDecay = 0.0
     private var peakHoldFramesSetting = 0
-    private var peaks = FloatArray(0)
+    private var power = 0.0
+    private var powerAlpha = 0.0
+    private var maxBoost = 1.0
+    private var limitedFrames = 0
+    private var settleFrames = 1
 
     var isActive: Boolean = false
         private set
@@ -48,6 +53,8 @@ class EqualizerDsp {
         this.sampleRate = sampleRate.coerceAtLeast(1)
         channels = channelCount.coerceAtLeast(1)
         states = DoubleArray(channels * bands * 2)
+        settleFrames = (0.040 * this.sampleRate).toInt().coerceAtLeast(1)
+        powerAlpha = 1.0 - exp(-1.0 / (0.020 * this.sampleRate))
         overloadAlpha = 1.0 - exp(-1.0 / (0.005 * this.sampleRate))
         releaseDecay = exp(-1.0 / (0.100 * this.sampleRate))
         peakHoldFramesSetting = (0.030 * this.sampleRate).toInt().coerceAtLeast(1)
@@ -57,6 +64,9 @@ class EqualizerDsp {
     fun setConfig(config: EqualizerConfig) {
         val normalized = config.normalized()
         preamp = 10.0.pow(normalized.preampDb / 20.0)
+
+        // 限幅期间每增加 2 dB 最多补回 1 dB，最大约 4 dB。
+        maxBoost = sqrt(preamp).coerceIn(1.0, 1.58)
 
         var anyBand = false
         for (band in 0 until bands) {
@@ -90,6 +100,8 @@ class EqualizerDsp {
 
     fun resetState() {
         states.fill(0.0)
+        power = 0.0
+        limitedFrames = 0
         peakEnvelope = 0.0
         peakHoldFrames = 0
         overloadRatio = 0.0
@@ -111,12 +123,9 @@ class EqualizerDsp {
         val coeff = coefficients
         val active = activeBands
         val z = states
-        if (peaks.size < frameCount) peaks = FloatArray(frameCount)
-        val framePeaks = peaks
-
-        // 1) 10 段双二阶滤波，再乘全局增益
         var index = 0
         for (frame in 0 until frameCount) {
+            val start = index
             var framePeak = 0f
             for (channel in 0 until chCount) {
                 var sample = samples[index].toDouble()
@@ -137,13 +146,9 @@ class EqualizerDsp {
                 if (magnitude > framePeak) framePeak = magnitude
                 index++
             }
-            framePeaks[frame] = framePeak
-        }
-
-        // 2) 瞬态软削波 + 持续过载限制器
-        index = 0
-        for (frame in 0 until frameCount) {
-            val rawPeak = framePeaks[frame].toDouble()
+            val rawPeak = framePeak.toDouble()
+            power += (rawPeak * rawPeak - power) * powerAlpha
+            index = start
             val overloaded = if (rawPeak > CEILING) 1.0 else 0.0
             overloadRatio += (overloaded - overloadRatio) * overloadAlpha
             if (overloaded == 0.0 && overloadRatio < 1e-9) overloadRatio = 0.0
@@ -171,10 +176,18 @@ class EqualizerDsp {
                 if (peakEnvelope > CEILING) gain = CEILING / peakEnvelope
             }
 
+            // 峰值限幅会把正增益完全抵消。只在峰值明显高于短时均方根时补偿，
+            // 为持续正弦波（峰均比约 1.414）留余量，起音时等功率估计稳定。
+            limitedFrames = if (gain < 1.0) minOf(limitedFrames + 1, 2 * settleFrames) else 0
+            if (limitedFrames > settleFrames && maxBoost > 1.0) {
+                val ramp = (limitedFrames - settleFrames).toDouble() / settleFrames
+                val crestRoom = peakEnvelope / sqrt(2.4 * power)
+                gain = minOf(1.0, gain * crestRoom.coerceIn(1.0, 1.0 + ramp * (maxBoost - 1.0)))
+            }
+            val linear = sustained && gain * peakEnvelope <= CEILING + 1e-6
             for (channel in 0 until chCount) {
                 val scaled = samples[index] * gain
-                val out = if (sustained) {
-                    // 持续过载时保持线性增益，保证周期波形不被逐样本削平
+                val out = if (linear) {
                     scaled.coerceIn(-CEILING, CEILING)
                 } else {
                     softLimit(scaled)

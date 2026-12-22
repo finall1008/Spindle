@@ -80,7 +80,7 @@ class AppGraph private constructor(val context: Context) {
 }
 
 object BuildInfo {
-    const val VERSION = "0.3.4"
+    const val VERSION = "0.3.5"
 }
 
 class SpindleApp : Application(), SingletonImageLoader.Factory, Configuration.Provider {
