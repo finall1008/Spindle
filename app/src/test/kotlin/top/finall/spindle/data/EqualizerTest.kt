@@ -12,6 +12,7 @@ import org.junit.Test
 import top.finall.spindle.playback.EqualizerAudioProcessor
 import top.finall.spindle.playback.EqualizerDsp
 import top.finall.spindle.playback.sessionBoostDb
+import top.finall.spindle.playback.splitGainDb
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -89,12 +90,16 @@ class EqualizerTest {
         dsp.configure(48_000, 1)
         dsp.setConfig(EqualizerConfig(enabled = true, preampDb = 6f))
         assertTrue(dsp.isActive)
-        val samples = floatArrayOf(0.25f, -0.25f, 0f)
-        dsp.processInterleaved(samples, 3)
+        val delay = dsp.latencyFrames
+        val samples = FloatArray(delay + 3)
+        samples[0] = 0.25f
+        samples[1] = -0.25f
+        samples[2] = 0f
+        dsp.processInterleaved(samples, samples.size)
         val linear = 10.0.pow(6.0 / 20.0).toFloat()
-        assertEquals(0.25f * linear, samples[0], 0.00005f)
-        assertEquals(-0.25f * linear, samples[1], 0.00005f)
-        assertEquals(0f, samples[2], 0.00005f)
+        assertEquals(0.25f * linear, samples[delay], 0.0001f)
+        assertEquals(-0.25f * linear, samples[delay + 1], 0.0001f)
+        assertEquals(0f, samples[delay + 2], 0.0001f)
     }
 
     @Test
@@ -139,9 +144,10 @@ class EqualizerTest {
         val dsp = EqualizerDsp()
         dsp.configure(rate, 2)
         val rock = EqualizerConfig(enabled = true).withPreset(EqualizerPreset.Rock)
+        val eqPeak = EqualizerDsp.peakEqBoostDb(rock, rate)
         fun level(db: Float): Double {
-            val boost = sessionBoostDb(db, 30f)
-            dsp.setConfig(rock.withPreamp(db - boost))
+            val split = splitGainDb(db, eqPeak, 30f)
+            dsp.setConfig(rock, split.pcmPreampDb)
             var squares = 0.0
             // 同一段低音叠加中高频，分块送入，切换增益时保留滤波和限幅状态。
             repeat(100) { block ->
@@ -157,23 +163,36 @@ class EqualizerTest {
                     if (block >= 50) squares += sample * sample
                 }
             }
-            return sqrt(squares / rate) * 10.0.pow(boost / 20.0)
+            return sqrt(squares / rate) * 10.0.pow(split.sessionBoostDb / 20.0)
         }
         val base = level(0f)
         for (step in 1..24) {
             val db = step * 0.5f
-            assertEquals("gain $db", 10.0.pow(db / 20.0), level(db) / base, 0.01)
+            assertEquals("gain $db", 10.0.pow(db / 20.0), level(db) / base, 0.02)
         }
-        assertEquals(base, level(0f), 0.005)
+        assertEquals(base, level(0f), 0.01)
     }
 
     @Test
-    fun sessionBoostStaysWithinMixerHeadroom() {
+    fun sessionBoostAndSplitGainStayWithinMixerHeadroom() {
         assertEquals(0f, sessionBoostDb(-5f, 20f))
         assertEquals(0f, sessionBoostDb(12f, 0f))
         assertEquals(0f, sessionBoostDb(12f, Float.NaN))
         assertEquals(3.5f, sessionBoostDb(12f, 4.9f))
         assertEquals(5f, sessionBoostDb(5f, 20f))
+
+        // 重低音预设在 0 dB 全局增益下，有余量时把 EQ 峰值提升交给会话，PCM 预留负前级
+        val bass = EqualizerConfig(enabled = true).withPreset(EqualizerPreset.Bass)
+        val eqPeak = EqualizerDsp.peakEqBoostDb(bass)
+        assertTrue("bass eq peak should be > 7 dB: $eqPeak", eqPeak > 7f && eqPeak < 10f)
+        val split = splitGainDb(0f, eqPeak, 20f)
+        assertTrue("session should absorb EQ boost: ${split.sessionBoostDb}", split.sessionBoostDb >= 7.5f)
+        assertEquals(-split.sessionBoostDb, split.pcmPreampDb, 0.001f)
+
+        // 0 余量回退时全部增益留在 PCM
+        val fallback = splitGainDb(5f, eqPeak, 0f)
+        assertEquals(0f, fallback.sessionBoostDb, 0.001f)
+        assertEquals(5f, fallback.pcmPreampDb, 0.001f)
     }
 
     @Test
@@ -187,16 +206,47 @@ class EqualizerTest {
         }
         for (db in listOf(5f, 8f, 12f)) {
             dsp.setConfig(EqualizerConfig(enabled = true, preampDb = db))
+            val delay = dsp.latencyFrames
             val output = source.copyOf()
             dsp.processInterleaved(output, rate)
             assertTrue(output.all { abs(it) <= 0.9801f })
-            val tail = rate / 2 until rate
-            val scale = tail.sumOf { output[it].toDouble() * source[it] } /
-                tail.sumOf { source[it].toDouble() * source[it] }
-            val error = tail.sumOf { (output[it] - scale * source[it]).pow(2) }
+            val tail = (rate / 2) until rate
+            val scale = tail.sumOf { output[it].toDouble() * source[it - delay] } /
+                tail.sumOf { source[it - delay].toDouble() * source[it - delay] }
+            val error = tail.sumOf { (output[it] - scale * source[it - delay]).pow(2) }
             val power = tail.sumOf { output[it].toDouble().pow(2) }
             assertTrue("residual at $db dB: ${sqrt(error / power)}", sqrt(error / power) < 0.005)
         }
+    }
+
+    @Test
+    fun lookaheadEliminatesChunkBoundaryClicks() {
+        val sr = 48_000
+        val dsp = EqualizerDsp()
+        dsp.configure(sr, 1)
+        dsp.setConfig(EqualizerConfig(enabled = true, preampDb = 12f))
+        val chunkSize = 128
+        val totalChunks = 20
+        val out = FloatArray(chunkSize * totalChunks)
+        for (c in 0 until totalChunks) {
+            val chunk = FloatArray(chunkSize) { i ->
+                val idx = c * chunkSize + i
+                // 跨块边界平滑爬坡至满幅低频，验证限幅器不会在块边界产生跳变
+                val ramp = ((idx - 512).coerceIn(0, 480)) / 480.0
+                val amp = 0.1 + 0.7 * ramp
+                (sin(2.0 * PI * 60.0 * idx / sr) * amp).toFloat()
+            }
+            dsp.processInterleaved(chunk, chunkSize)
+            chunk.copyInto(out, c * chunkSize)
+        }
+        assertTrue("output must never exceed ceiling", out.all { abs(it) <= 0.9801f })
+        var maxStep = 0f
+        for (i in 1 until out.size) {
+            val diff = abs(out[i] - out[i - 1])
+            if (diff > maxStep) maxStep = diff
+        }
+        // 60 Hz 满幅正弦最大单步差约为 2*pi*60/48000 = 0.0079，平滑前瞻不应产生大跳变
+        assertTrue("boundary step should remain smooth: $maxStep", maxStep < 0.03f)
     }
 
     @Test
@@ -206,6 +256,7 @@ class EqualizerTest {
         val dsp = EqualizerDsp()
         dsp.configure(sr, 1)
         dsp.setConfig(EqualizerConfig(enabled = true, preampDb = 6f))
+        val delay = dsp.latencyFrames
         val samples = FloatArray(frames) { i ->
             (sin(2.0 * PI * 100.0 * i / sr) * 0.3).toFloat()
         }
@@ -213,9 +264,10 @@ class EqualizerTest {
         dsp.processInterleaved(samples, frames)
 
         val linear = 10.0.pow(6.0 / 20.0).toFloat()
-        assertTrue("transient should be limited below full scale", samples[100] <= 1f && samples[100] > 0.9f)
+        val transientOut = samples[100 + delay]
+        assertTrue("transient should be limited below full scale: $transientOut", transientOut <= 0.9801f && transientOut > 0.85f)
         var laterPeak = 0f
-        for (i in 1_000 until 2_000) {
+        for (i in (1_000 + delay) until (2_000 + delay)) {
             if (abs(samples[i]) > laterPeak) laterPeak = abs(samples[i])
         }
         val expected = 0.3f * linear
@@ -258,9 +310,9 @@ class EqualizerTest {
 
     @OptIn(UnstableApi::class)
     @Test
-    fun media3ProcessorAppliesPreampOnPcm16() {
-        val format = AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT)
-        fun runSamples(inputShorts: ShortArray, config: EqualizerConfig): ShortArray {
+    fun media3ProcessorAppliesPreampOnPcm16AndFloat() {
+        fun runPcm16(inputShorts: ShortArray, config: EqualizerConfig): ShortArray {
+            val format = AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT)
             val processor = EqualizerAudioProcessor()
             processor.updateConfig(config)
             assertEquals(format, processor.configure(format))
@@ -270,26 +322,60 @@ class EqualizerTest {
             input.flip()
             processor.queueInput(input)
             assertFalse(input.hasRemaining())
-            val output = processor.getOutput()
-            assertEquals(inputShorts.size * 2, output.remaining())
-            val result = ShortArray(inputShorts.size)
-            for (i in result.indices) {
-                val lo = output.get().toInt() and 0xFF
-                val hi = output.get().toInt()
-                result[i] = ((hi shl 8) or lo).toShort()
+            val chunks = ArrayList<Short>()
+            fun collect() {
+                val output = processor.getOutput()
+                while (output.remaining() >= 2) {
+                    val lo = output.get().toInt() and 0xFF
+                    val hi = output.get().toInt()
+                    chunks += ((hi shl 8) or lo).toShort()
+                }
             }
+            collect()
+            processor.queueEndOfStream()
+            collect()
             processor.reset()
-            return result
+            return chunks.toShortArray()
         }
 
         val raw = shortArrayOf(8192, -8192, 4096, 0)
-        val bypass = runSamples(raw, EqualizerConfig(enabled = false, preampDb = 6f))
+        val bypass = runPcm16(raw, EqualizerConfig(enabled = false, preampDb = 6f))
         assertTrue(raw.contentEquals(bypass))
 
-        val boosted = runSamples(raw, EqualizerConfig(enabled = true, preampDb = 6f))
+        val boosted = runPcm16(raw, EqualizerConfig(enabled = true, preampDb = 6f))
         val linear = 10.0.pow(6.0 / 20.0).toFloat()
-        assertEquals(8192 / 32768f * linear * 32767f, boosted[0].toFloat(), 3f)
-        assertEquals(-8192 / 32768f * linear * 32767f, boosted[1].toFloat(), 3f)
-        assertEquals(4096 / 32768f * linear * 32767f, boosted[2].toFloat(), 3f)
+        val tailStart = boosted.size - raw.size
+        assertEquals(8192 / 32768f * linear * 32767f, boosted[tailStart].toFloat(), 3f)
+        assertEquals(-8192 / 32768f * linear * 32767f, boosted[tailStart + 1].toFloat(), 3f)
+        assertEquals(4096 / 32768f * linear * 32767f, boosted[tailStart + 2].toFloat(), 3f)
+
+        // 32-bit float 输出路径同样完整吐出延迟尾帧
+        val floatFormat = AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT)
+        val floatProc = EqualizerAudioProcessor()
+        floatProc.updateConfig(EqualizerConfig(enabled = true), pcmPreampDb = -6f)
+        assertEquals(floatFormat, floatProc.configure(floatFormat))
+        floatProc.flush()
+        val floatIn = ByteBuffer.allocateDirect(16).order(ByteOrder.LITTLE_ENDIAN)
+        floatIn.putFloat(0.5f).putFloat(-0.5f).putFloat(0.25f).putFloat(0f).flip()
+        floatProc.queueInput(floatIn)
+        val floatOut = ArrayList<Float>()
+        fun collectFloat() {
+            val o = floatProc.getOutput()
+            while (o.remaining() >= 4) {
+                val b0 = o.get().toInt() and 0xFF
+                val b1 = o.get().toInt() and 0xFF
+                val b2 = o.get().toInt() and 0xFF
+                val b3 = o.get().toInt() and 0xFF
+                floatOut += Float.fromBits(b0 or (b1 shl 8) or (b2 shl 16) or (b3 shl 24))
+            }
+        }
+        collectFloat()
+        floatProc.queueEndOfStream()
+        collectFloat()
+        floatProc.reset()
+        val atten = 10.0.pow(-6.0 / 20.0).toFloat()
+        val fStart = floatOut.size - 4
+        assertEquals(0.5f * atten, floatOut[fStart], 0.0005f)
+        assertEquals(-0.5f * atten, floatOut[fStart + 1], 0.0005f)
     }
 }

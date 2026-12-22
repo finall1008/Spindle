@@ -2,7 +2,6 @@ package top.finall.spindle.playback
 
 import androidx.annotation.OptIn
 import androidx.media3.common.C
-import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.AudioProcessor.UnhandledAudioFormatException
 import androidx.media3.common.audio.BaseAudioProcessor
@@ -18,15 +17,18 @@ import kotlin.math.roundToLong
  */
 @OptIn(UnstableApi::class)
 class EqualizerAudioProcessor : BaseAudioProcessor() {
+    private data class Snapshot(val config: EqualizerConfig, val pcmPreampDb: Float)
+
     @Volatile
-    private var config = EqualizerConfig()
+    private var snapshot = Snapshot(EqualizerConfig(), 0f)
 
     private val dsp = EqualizerDsp()
-    private var appliedConfig: EqualizerConfig? = null
+    private var applied: Snapshot? = null
     private var scratch = FloatArray(0)
 
-    fun updateConfig(value: EqualizerConfig) {
-        config = value.normalized()
+    fun updateConfig(value: EqualizerConfig, pcmPreampDb: Float = value.normalized().preampDb) {
+        val normalized = value.normalized()
+        snapshot = Snapshot(normalized, if (pcmPreampDb.isFinite()) pcmPreampDb else 0f)
     }
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
@@ -40,7 +42,7 @@ class EqualizerAudioProcessor : BaseAudioProcessor() {
             else -> throw UnhandledAudioFormatException(inputAudioFormat)
         }
         dsp.configure(inputAudioFormat.sampleRate, inputAudioFormat.channelCount)
-        appliedConfig = null
+        applied = null
         return inputAudioFormat
     }
 
@@ -49,10 +51,10 @@ class EqualizerAudioProcessor : BaseAudioProcessor() {
         val size = inputBuffer.remaining()
         val output = replaceOutputBuffer(size)
 
-        val snapshot = config
-        if (appliedConfig != snapshot) {
-            dsp.setConfig(snapshot)
-            appliedConfig = snapshot
+        val current = snapshot
+        if (applied != current) {
+            dsp.setConfig(current.config, current.pcmPreampDb)
+            applied = current
         }
 
         if (!dsp.isActive) {
@@ -72,8 +74,7 @@ class EqualizerAudioProcessor : BaseAudioProcessor() {
         }
         val frames = size / bytesPerFrame
         val sampleCount = frames * channels
-        val needed = sampleCount
-        if (scratch.size < needed) scratch = FloatArray(needed)
+        if (scratch.size < sampleCount) scratch = FloatArray(sampleCount)
 
         decode(inputBuffer, format.encoding, scratch, sampleCount)
         dsp.processInterleaved(scratch, frames)
@@ -87,12 +88,29 @@ class EqualizerAudioProcessor : BaseAudioProcessor() {
         output.flip()
     }
 
+    override fun onQueueEndOfStream() {
+        val pending = dsp.pendingDrainFrames
+        if (pending <= 0) return
+        val format = inputAudioFormat
+        val channels = format.channelCount
+        val sampleBytes = bytesPerSample(format.encoding)
+        val bytesPerFrame = channels * sampleBytes
+        if (bytesPerFrame <= 0) return
+        val sampleCount = pending * channels
+        if (scratch.size < sampleCount) scratch = FloatArray(sampleCount)
+        val drained = dsp.drain(scratch, pending)
+        if (drained <= 0) return
+        val output = replaceOutputBuffer(drained * bytesPerFrame)
+        encode(output, format.encoding, scratch, drained * channels)
+        output.flip()
+    }
+
     override fun onFlush() {
         dsp.resetState()
     }
 
     override fun onReset() {
-        appliedConfig = null
+        applied = null
     }
 
     private fun bytesPerSample(encoding: Int): Int = when (encoding) {

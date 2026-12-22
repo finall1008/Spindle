@@ -79,7 +79,7 @@ private class EqualizerRenderersFactory(
     ): AudioSink {
         return DefaultAudioSink.Builder(context)
             .setAudioProcessors(arrayOf(processor))
-            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableFloatOutput(true)
             .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
             .setAudioOffloadSupportProvider { _, _ -> AudioOffloadSupport.DEFAULT_UNSUPPORTED }
             .build()
