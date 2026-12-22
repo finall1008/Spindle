@@ -14,6 +14,7 @@ import top.finall.spindle.playback.EqualizerDsp
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -82,17 +83,76 @@ class EqualizerTest {
     }
 
     @Test
-    fun preampScalesAndClips() {
+    fun preampScalesLowLevelSignal() {
         val dsp = EqualizerDsp()
         dsp.configure(48_000, 1)
         dsp.setConfig(EqualizerConfig(enabled = true, preampDb = 6f))
         assertTrue(dsp.isActive)
-        val samples = floatArrayOf(0.25f, 0.8f, -0.25f)
+        val samples = floatArrayOf(0.25f, -0.25f, 0f)
         dsp.processInterleaved(samples, 3)
         val linear = 10.0.pow(6.0 / 20.0).toFloat()
-        assertEquals(0.25f * linear, samples[0], 0.0005f)
-        assertEquals(1f, samples[1], 0.0001f)
-        assertEquals(-0.25f * linear, samples[2], 0.0005f)
+        assertEquals(0.25f * linear, samples[0], 0.00005f)
+        assertEquals(-0.25f * linear, samples[1], 0.00005f)
+        assertEquals(0f, samples[2], 0.00005f)
+    }
+
+    @Test
+    fun limiterPreventsBassClipping() {
+        val sr = 48_000
+        val frames = 48_000
+        val dsp = EqualizerDsp()
+        dsp.configure(sr, 2)
+        dsp.setConfig(
+            EqualizerConfig(enabled = true, preampDb = 5f).withPreset(EqualizerPreset.Rock),
+        )
+        val samples = FloatArray(frames * 2) { i ->
+            (sin(2.0 * PI * 60.0 * (i / 2) / sr) * 0.8).toFloat()
+        }
+        dsp.processInterleaved(samples, frames)
+
+        var peak = 0.0
+        var sumSquares = 0.0
+        val start = frames / 2
+        for (frame in 0 until frames) {
+            for (ch in 0 until 2) {
+                val v = samples[frame * 2 + ch].toDouble()
+                assertTrue("sample should be finite", v.isFinite())
+                assertTrue("sample should never hard clip: $v", abs(v) <= 1.0001)
+                if (frame >= start) {
+                    peak = maxOf(peak, abs(v))
+                    sumSquares += v * v
+                }
+            }
+        }
+        // 持续过载区段由限制器线性压低到 0.98 以内
+        assertTrue("sustained limiter ceiling: $peak", peak <= 0.9801)
+        val rms = sqrt(sumSquares / ((frames - start) * 2))
+        // 限幅后仍是完整正弦波而不是平顶削波
+        val crestFactor = peak / rms
+        assertTrue("crest factor should stay near sine: $crestFactor", crestFactor > 1.33 && crestFactor < 1.50)
+    }
+
+    @Test
+    fun isolatedTransientDoesNotPumpBass() {
+        val sr = 48_000
+        val frames = 4_800
+        val dsp = EqualizerDsp()
+        dsp.configure(sr, 1)
+        dsp.setConfig(EqualizerConfig(enabled = true, preampDb = 6f))
+        val samples = FloatArray(frames) { i ->
+            (sin(2.0 * PI * 100.0 * i / sr) * 0.3).toFloat()
+        }
+        samples[100] = 0.8f
+        dsp.processInterleaved(samples, frames)
+
+        val linear = 10.0.pow(6.0 / 20.0).toFloat()
+        assertTrue("transient should be soft limited below full scale", samples[100] <= 1f && samples[100] > 0.9f)
+        var laterPeak = 0f
+        for (i in 1_000 until 2_000) {
+            if (abs(samples[i]) > laterPeak) laterPeak = abs(samples[i])
+        }
+        val expected = 0.3f * linear
+        assertEquals("bass after isolated transient should not duck", expected, laterPeak, 0.01f)
     }
 
     @Test
@@ -155,7 +215,7 @@ class EqualizerTest {
             return result
         }
 
-        val raw = shortArrayOf(8192, -8192, 30000, 0)
+        val raw = shortArrayOf(8192, -8192, 4096, 0)
         val bypass = runSamples(raw, EqualizerConfig(enabled = false, preampDb = 6f))
         assertTrue(raw.contentEquals(bypass))
 
@@ -163,6 +223,6 @@ class EqualizerTest {
         val linear = 10.0.pow(6.0 / 20.0).toFloat()
         assertEquals(8192 / 32768f * linear * 32767f, boosted[0].toFloat(), 3f)
         assertEquals(-8192 / 32768f * linear * 32767f, boosted[1].toFloat(), 3f)
-        assertEquals(32767, boosted[2].toInt())
+        assertEquals(4096 / 32768f * linear * 32767f, boosted[2].toFloat(), 3f)
     }
 }
