@@ -19,8 +19,8 @@ android {
         applicationId = "top.finall.spindle"
         minSdk = 33
         targetSdk = 37
-        versionCode = 14
-        versionName = "0.3.9"
+        versionCode = 15
+        versionName = "0.3.10"
     }
 
     // 正式签名，按优先级：

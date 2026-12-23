@@ -165,21 +165,23 @@ fun QueuePane(modifier: Modifier = Modifier) {
     val remainingMs = state.queue.drop(state.index + 1).sumOf { snap.tracks[it.trackId]?.durationMs ?: 0 }
 
     Column(modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("播放队列", color = OnArt, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "接下来 $upcoming 首 · ${top.finall.spindle.ui.components.formatTotal(remainingMs)}",
-                    color = OnArtDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
-            QueueChip(SpindleIcons.Shuffle, "随机", state.shuffle) { player.toggleShuffle() }
-            if (state.shuffle) {
+        Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("播放队列", color = OnArt, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                QueueChip(SpindleIcons.Shuffle, "随机", state.shuffle) { player.toggleShuffle() }
+                if (state.shuffle) {
+                    Spacer(Modifier.width(6.dp))
+                    QueueChip(SpindleIcons.Refresh, "重洗", false) { player.reshuffle() }
+                }
                 Spacer(Modifier.width(6.dp))
-                QueueChip(SpindleIcons.Refresh, "重洗", false) { player.reshuffle() }
+                QueueChip(SpindleIcons.Delete, "清空", false) { player.clearUpcoming() }
             }
-            Spacer(Modifier.width(6.dp))
-            QueueChip(SpindleIcons.Delete, "清空", false) { player.clearUpcoming() }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "共 ${state.queue.size} 首 · 接下来 $upcoming 首 · ${top.finall.spindle.ui.components.formatTotal(remainingMs)}",
+                color = OnArtDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
         LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().weight(1f).fadingEdges(), contentPadding = PaddingValues(vertical = 8.dp)) {
             itemsIndexed(items, key = { _, e -> e.mediaId }) { _, e ->

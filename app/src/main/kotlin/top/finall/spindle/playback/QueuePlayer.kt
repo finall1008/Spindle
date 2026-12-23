@@ -5,7 +5,6 @@ import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
 import top.finall.spindle.data.PlaylistReconcile
 
 /**
@@ -16,7 +15,7 @@ import top.finall.spindle.data.PlaylistReconcile
  */
 @OptIn(UnstableApi::class)
 class QueuePlayer(
-    private val exo: ExoPlayer,
+    private val exo: Player,
     /** 把转码中的队列项换成原始文件流（同一 mediaId）；没有可用的返回 null。 */
     private val toDirect: (MediaItem) -> MediaItem? = { null },
 ) : ForwardingPlayer(exo) {
@@ -48,6 +47,14 @@ class QueuePlayer(
     /** 开启随机前的顺序（mediaId）。关闭随机时据此还原；随机期间新增的曲目追加在末尾。 */
     var originalOrder: List<String>? = null
         private set
+
+    private data class PendingRestore(val shuffle: Boolean, val original: List<String>?, val repeat: Int)
+    private var pendingRestore: PendingRestore? = null
+
+    /** 供 onPlaybackResumption 预先登记状态，待 Media3 紧接着调用 setMediaItems 时无损恢复，不重新打乱。 */
+    fun prepareResumption(shuffle: Boolean, original: List<String>?, repeat: Int) {
+        pendingRestore = PendingRestore(shuffle, original, repeat)
+    }
 
     override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
         if (shuffleModeEnabled == exo.shuffleModeEnabled) return
@@ -107,25 +114,58 @@ class QueuePlayer(
     }
 
     override fun setMediaItems(mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long) {
+        val r = pendingRestore
+        pendingRestore = null
+        if (r != null) {
+            exo.setMediaItems(mediaItems, startIndex, startPositionMs)
+            originalOrder = if (r.shuffle) r.original else null
+            exo.setShuffleModeEnabled(r.shuffle)
+            exo.repeatMode = r.repeat
+            return
+        }
         originalOrder = null
         super.setMediaItems(mediaItems, startIndex, startPositionMs)
         if (exo.shuffleModeEnabled) shuffleQueue()
     }
 
     override fun setMediaItems(mediaItems: MutableList<MediaItem>, resetPosition: Boolean) {
+        pendingRestore = null
         originalOrder = null
         super.setMediaItems(mediaItems, resetPosition)
         if (exo.shuffleModeEnabled) shuffleQueue()
     }
 
+    override fun setMediaItems(mediaItems: MutableList<MediaItem>) {
+        pendingRestore = null
+        originalOrder = null
+        super.setMediaItems(mediaItems)
+        if (exo.shuffleModeEnabled) shuffleQueue()
+    }
+
     override fun setMediaItem(mediaItem: MediaItem) {
+        pendingRestore = null
         originalOrder = null
         super.setMediaItem(mediaItem)
         if (exo.shuffleModeEnabled) originalOrder = listOf(mediaItem.mediaId)
     }
 
+    override fun setMediaItem(mediaItem: MediaItem, startPositionMs: Long) {
+        pendingRestore = null
+        originalOrder = null
+        super.setMediaItem(mediaItem, startPositionMs)
+        if (exo.shuffleModeEnabled) originalOrder = listOf(mediaItem.mediaId)
+    }
+
+    override fun setMediaItem(mediaItem: MediaItem, resetPosition: Boolean) {
+        pendingRestore = null
+        originalOrder = null
+        super.setMediaItem(mediaItem, resetPosition)
+        if (exo.shuffleModeEnabled) originalOrder = listOf(mediaItem.mediaId)
+    }
+
     /** 恢复上次退出时的队列，不触发自动打乱。 */
     fun restore(items: List<MediaItem>, index: Int, positionMs: Long, shuffle: Boolean, original: List<String>?) {
+        pendingRestore = null
         exo.setMediaItems(items, index, positionMs)
         originalOrder = if (shuffle) original else null
         exo.setShuffleModeEnabled(shuffle)

@@ -61,14 +61,21 @@ class PlayerConnection(private val context: Context) {
         }
     }
 
-    val position: Long get() = controller?.currentPosition ?: 0
-    val bufferedPosition: Long get() = controller?.bufferedPosition ?: 0
+    val position: Long get() = controller?.takeIf { it.isConnected }?.currentPosition ?: 0
+    val bufferedPosition: Long get() = controller?.takeIf { it.isConnected }?.bufferedPosition ?: 0
 
     fun connect() {
-        if (controller != null || connecting) return
+        if (controller?.isConnected == true || connecting) return
+        if (controller?.isConnected == false) controller = null
         connecting = true
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
+        val future = MediaController.Builder(context, token)
+            .setListener(object : MediaController.Listener {
+                override fun onDisconnected(c: MediaController) {
+                    if (controller === c) controller = null
+                }
+            })
+            .buildAsync()
         future.addListener({
             connecting = false
             val c = runCatching { future.get() }.getOrNull() ?: return@addListener
@@ -86,8 +93,8 @@ class PlayerConnection(private val context: Context) {
     }
 
     private fun withController(block: (MediaController) -> Unit) {
-        val c = controller
-        if (c != null) block(c) else { pending += block; connect() }
+        val c = controller?.takeIf { it.isConnected }
+        if (c != null) block(c) else { controller = null; pending += block; connect() }
     }
 
     private var seekGeneration = 0

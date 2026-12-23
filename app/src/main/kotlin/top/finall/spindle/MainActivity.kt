@@ -18,4 +18,9 @@ class MainActivity : ComponentActivity() {
         }
         setContent { SpindleRoot(graph) }
     }
+
+    override fun onStart() {
+        super.onStart()
+        AppGraph.get(this).player.connect()
+    }
 }

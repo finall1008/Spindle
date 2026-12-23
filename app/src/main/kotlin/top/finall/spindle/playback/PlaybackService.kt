@@ -56,6 +56,7 @@ import top.finall.spindle.MainActivity
 import top.finall.spindle.R
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 @Serializable
 data class SavedQueue(
@@ -66,6 +67,21 @@ data class SavedQueue(
     val original: List<String>? = null,
     val repeat: Int = Player.REPEAT_MODE_OFF,
 )
+
+/**
+ * 在过滤掉失效曲目后重新定位当前播放下标：
+ * 优先按原先的 mediaId 精确匹配；若当前曲目本身已失效，则回退到合法范围内的下标并标记未命中（不再续播旧进度）。
+ */
+internal fun resolveSavedQueueIndex(
+    savedIds: List<String>,
+    savedIndex: Int,
+    resolvedIds: List<String>,
+): Pair<Int, Boolean> {
+    if (resolvedIds.isEmpty()) return 0 to false
+    val savedCurrent = savedIds.getOrNull(savedIndex)
+    val matched = savedCurrent?.let { id -> resolvedIds.indexOfFirst { it == id }.takeIf { it >= 0 } }
+    return if (matched != null) matched to true else savedIndex.coerceIn(0, resolvedIds.lastIndex) to false
+}
 
 @OptIn(UnstableApi::class)
 private class EqualizerRenderersFactory(
@@ -98,6 +114,11 @@ class PlaybackService : MediaLibraryService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val json = Json { ignoreUnknownKeys = true }
     private val queueFile by lazy { File(filesDir, "queue.json") }
+    private val queueFileLock = Any()
+    private val saveSeq = AtomicLong(0)
+    private var lastWrittenSeq = 0L
+    private var queueReady = false
+    private var restoreJob: Job? = null
     private var saveJob: Job? = null
     private var progressJob: Job? = null
     private var reporting: Reporting? = null
@@ -182,7 +203,7 @@ class PlaybackService : MediaLibraryService() {
                 scheduleSave()
             }
         }
-        scope.launch { restoreQueue() }
+        restoreJob = scope.launch { restoreQueue() }
     }
 
     private var lastPosition = 0L
@@ -206,7 +227,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         val p = session?.player
         if (p == null || !p.playWhenReady || p.mediaItemCount == 0) {
-            saveNow()
+            saveNow(sync = true)
             stopSelf()
         }
     }
@@ -227,7 +248,8 @@ class PlaybackService : MediaLibraryService() {
             putExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, exo.audioSessionId)
             putExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME, packageName)
         })
-        saveNow()
+        restoreJob?.cancel()
+        saveNow(sync = true)
         reporting?.let { report("Stopped", it, exo.currentPosition) }
         progressJob?.cancel()
         session?.run { release(); session = null }
@@ -253,33 +275,85 @@ class PlaybackService : MediaLibraryService() {
         saveJob = scope.launch { delay(800); saveNow() }
     }
 
-    private fun saveNow() {
+    private fun writeQueueFile(text: String, seq: Long) {
+        synchronized(queueFileLock) {
+            if (seq < lastWrittenSeq) return
+            runCatching {
+                val tmp = File(filesDir, "queue.json.tmp")
+                tmp.writeText(text)
+                if (!tmp.renameTo(queueFile)) {
+                    queueFile.writeText(text)
+                    tmp.delete()
+                }
+                lastWrittenSeq = seq
+            }
+        }
+    }
+
+    private fun readSavedQueue(): SavedQueue? = synchronized(queueFileLock) {
+        runCatching {
+            if (!queueFile.exists()) return@runCatching null
+            json.decodeFromString<SavedQueue>(queueFile.readText())
+        }.getOrNull()
+    }
+
+    private fun saveNow(sync: Boolean = false, allowEmpty: Boolean = false) {
         if (!::exo.isInitialized) return
+        if (!queueReady && exo.mediaItemCount == 0 && !allowEmpty) return
+        saveJob?.cancel()
         val q = currentQueue()
         val text = json.encodeToString(q)
-        scope.launch(Dispatchers.IO) { runCatching { queueFile.writeText(text) } }
+        val seq = saveSeq.incrementAndGet()
+        if (sync) writeQueueFile(text, seq)
+        else scope.launch(Dispatchers.IO) { writeQueueFile(text, seq) }
+    }
+
+    private fun resolveSaved(q: SavedQueue, seekableAtStart: Boolean = false): Triple<List<MediaItem>, Int, Long> {
+        val items = q.items.mapNotNull { resolve(it) }.toMutableList()
+        if (items.isEmpty()) return Triple(emptyList(), 0, 0L)
+        val (idx, matched) = resolveSavedQueueIndex(q.items, q.index, items.map { it.mediaId })
+        val posMs = if (matched && q.positionMs > 0) q.positionMs else 0L
+        if (seekableAtStart && posMs > 0) {
+            val cur = items[idx]
+            if (cur.localConfiguration?.uri?.toString()?.contains("/universal") == true) {
+                resolve(cur.mediaId, forceDirect = true)?.let { items[idx] = it }
+            }
+        }
+        return Triple(items, idx, posMs)
     }
 
     private suspend fun restoreQueue() {
         graph.library.load()
-        if (exo.mediaItemCount > 0) return
-        val q = withContext(Dispatchers.IO) {
-            runCatching { json.decodeFromString<SavedQueue>(queueFile.readText()) }.getOrNull()
-        } ?: return
-        val items = q.items.mapNotNull { resolve(it) }
-        if (items.isEmpty()) return
-        val idx = q.index.coerceIn(0, items.lastIndex)
+        if (exo.mediaItemCount > 0) {
+            queueReady = true
+            return
+        }
+        val q = withContext(Dispatchers.IO) { readSavedQueue() }
+        if (q == null) {
+            queueReady = true
+            return
+        }
+        val (items, idx, posMs) = resolveSaved(q)
+        if (items.isEmpty()) {
+            if (q.items.isEmpty()) queueReady = true
+            return
+        }
+        if (exo.mediaItemCount > 0) {
+            queueReady = true
+            return
+        }
         player.restore(items, idx, 0, q.shuffle, q.original)
-        if (q.positionMs > 0) player.seekTo(idx, q.positionMs)
+        if (posMs > 0) player.seekTo(idx, posMs)
         exo.repeatMode = q.repeat
         exo.prepare()
+        queueReady = true
     }
 
-    private fun resolve(mediaId: String): MediaItem? {
+    private fun resolve(mediaId: String, forceDirect: Boolean = false): MediaItem? {
         val track = graph.library.snapshot.value.tracks[MediaItems.trackIdOf(mediaId)] ?: return null
         if (graph.client.session == null) return null
         // 已下载的曲目固定用原始文件地址，缓存键与下载一致
-        val bitrate = if (graph.downloads.isDownloaded(track.id)) null
+        val bitrate = if (forceDirect || graph.downloads.isDownloaded(track.id)) null
             else (if (isMetered()) graph.settings.mobileQuality else graph.settings.wifiQuality).bitrate
         return MediaItems.build(graph.client, track, mediaId, graph.client.streamUrl(track.id, bitrate))
     }
@@ -344,17 +418,21 @@ class PlaybackService : MediaLibraryService() {
         /** 车机等浏览端点了列表里的一首：展开成整个列表，从这首开始播。 */
         override fun onSetMediaItems(
             mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long,
-        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
-            graph.library.load()
-            val single = mediaItems.singleOrNull()?.mediaId
-            val expanded = single?.let { browse.expand(it) }
-            if (expanded != null) {
-                val (trackIds, start) = expanded
-                val items = trackIds.mapNotNull { resolve(MediaItems.newMediaId(it)) }
-                MediaSession.MediaItemsWithStartPosition(items, start.coerceIn(0, (items.size - 1).coerceAtLeast(0)), 0)
-            } else {
-                val items = mediaItems.mapNotNull { resolve(it.mediaId) }
-                MediaSession.MediaItemsWithStartPosition(items, if (startIndex == C.INDEX_UNSET) 0 else startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)), startPositionMs)
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            restoreJob?.cancel()
+            queueReady = true
+            return scope.future {
+                graph.library.load()
+                val single = mediaItems.singleOrNull()?.mediaId
+                val expanded = single?.let { browse.expand(it) }
+                if (expanded != null) {
+                    val (trackIds, start) = expanded
+                    val items = trackIds.mapNotNull { resolve(MediaItems.newMediaId(it)) }
+                    MediaSession.MediaItemsWithStartPosition(items, start.coerceIn(0, (items.size - 1).coerceAtLeast(0)), 0)
+                } else {
+                    val items = mediaItems.mapNotNull { resolve(it.mediaId) }
+                    MediaSession.MediaItemsWithStartPosition(items, if (startIndex == C.INDEX_UNSET) 0 else startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)), startPositionMs)
+                }
             }
         }
 
@@ -377,7 +455,13 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<SessionResult> {
             when (customCommand.customAction) {
                 CMD_RESHUFFLE -> player.reshuffle()
-                CMD_CLEAR -> { player.stop(); player.clearMediaItems(); saveNow() }
+                CMD_CLEAR -> {
+                    restoreJob?.cancel()
+                    queueReady = true
+                    player.stop()
+                    player.clearMediaItems()
+                    saveNow(sync = true, allowEmpty = true)
+                }
                 // 转码流被 Media3 标成「不可跳转」，控制端的 seekTo 会在本地被丢弃，所以走自定义命令
                 CMD_SEEK -> player.seekTo(args.getLong("position"))
                 CMD_EQUALIZER -> {
@@ -390,20 +474,33 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onAddMediaItems(
             mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>,
-        ): ListenableFuture<MutableList<MediaItem>> = scope.future {
-            graph.library.load()
-            mediaItems.mapNotNull { resolve(it.mediaId) }.toMutableList()
+        ): ListenableFuture<MutableList<MediaItem>> {
+            restoreJob?.cancel()
+            queueReady = true
+            return scope.future {
+                graph.library.load()
+                mediaItems.mapNotNull { resolve(it.mediaId) }.toMutableList()
+            }
         }
 
         override fun onPlaybackResumption(
             mediaSession: MediaSession, controller: MediaSession.ControllerInfo, isForPlayback: Boolean,
-        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
-            graph.library.load()
-            val q = withContext(Dispatchers.IO) {
-                runCatching { json.decodeFromString<SavedQueue>(queueFile.readText()) }.getOrNull()
-            } ?: SavedQueue()
-            val items = q.items.mapNotNull { resolve(it) }
-            MediaSession.MediaItemsWithStartPosition(items, q.index.coerceIn(0, (items.size - 1).coerceAtLeast(0)), q.positionMs)
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            if (isForPlayback) restoreJob?.cancel()
+            return scope.future {
+                graph.library.load()
+                val q = withContext(Dispatchers.IO) { readSavedQueue() } ?: SavedQueue()
+                val (items, idx, posMs) = resolveSaved(q, seekableAtStart = isForPlayback)
+                if (isForPlayback) {
+                    if (items.isNotEmpty()) {
+                        player.prepareResumption(q.shuffle, q.original, q.repeat)
+                        queueReady = true
+                    } else if (q.items.isEmpty()) {
+                        queueReady = true
+                    }
+                }
+                MediaSession.MediaItemsWithStartPosition(items, idx, posMs)
+            }
         }
     }
 
