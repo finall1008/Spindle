@@ -158,8 +158,8 @@ struct PlaylistDetailView: View {
     }
 
     private func header(playlist: Playlist, tracks: [Track]) -> some View {
-        HStack(alignment: .bottom, spacing: 18) {
-            PlaylistMosaicArtwork(tracks: tracks, size: 132, cornerRadius: 14)
+        HStack(alignment: .bottom, spacing: 16) {
+            PlaylistMosaicArtwork(tracks: tracks, size: 120, cornerRadius: 14)
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -181,7 +181,7 @@ struct PlaylistDetailView: View {
                             .font(.caption)
                         TextField("过滤…", text: $filterText)
                             .textFieldStyle(.plain)
-                            .frame(width: 96)
+                            .frame(minWidth: 60, idealWidth: 88, maxWidth: 96)
                     }
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
@@ -192,111 +192,16 @@ struct PlaylistDetailView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
 
-                GlassEffectContainer(spacing: 8) {
-                    HStack(spacing: 8) {
-                        Button {
-                            app.player.play(tracks: tracks, startIndex: 0)
-                        } label: {
-                            Label("播放", systemImage: "play.fill")
-                        }
-                        .buttonStyle(.glassProminent)
-                        .fixedSize()
-                        .disabled(tracks.isEmpty)
-
-                        Button {
-                            app.player.playShuffled(tracks: tracks)
-                        } label: {
-                            Label("随机", systemImage: "shuffle")
-                        }
-                        .buttonStyle(.glass)
-                        .fixedSize()
-                        .disabled(tracks.isEmpty)
-
-                        Menu {
-                            ForEach(TrackSortKey.allCases) { key in
-                                if key == .random {
-                                    Button("随机打乱") {
-                                        pendingSort = PendingPlaylistSort(key: .random, descending: false)
-                                    }
-                                } else {
-                                    Menu(key.label) {
-                                        Button("升序") {
-                                            pendingSort = PendingPlaylistSort(key: key, descending: false)
-                                        }
-                                        Button("降序") {
-                                            pendingSort = PendingPlaylistSort(key: key, descending: true)
-                                        }
-                                    }
-                                }
-                            }
-                        } label: {
-                            Label("排序", systemImage: "arrow.up.arrow.down")
-                        }
-                        .buttonStyle(.glass)
-                        .fixedSize()
-                        .disabled(tracks.count < 2)
-
-                        Button {
-                            if isSelecting {
-                                isSelecting = false
-                                selectedOffsets.removeAll()
-                            } else {
-                                isSelecting = true
-                            }
-                        } label: {
-                            Image(systemName: isSelecting ? "checkmark.circle.fill" : "checklist")
-                                .foregroundStyle(isSelecting ? Color.accentColor : .primary)
-                        }
-                        .buttonStyle(.glass)
-                        .fixedSize()
-                        .disabled(tracks.isEmpty)
-                        .help(isSelecting ? "完成多选" : "批量选择")
-
-                        let pinned = app.settings.isPinned(playlist.id)
-                        Button {
-                            app.settings.togglePinned(playlist.id)
-                        } label: {
-                            Image(systemName: pinned ? "pin.fill" : "pin")
-                        }
-                        .buttonStyle(.glass)
-                        .fixedSize()
-                        .help(pinned ? "取消固定" : "固定到首页")
-
-                        Menu {
-                            Button("全部加入播放队列", systemImage: "text.append") {
-                                app.player.enqueueEnd(tracks)
-                                app.library.toast("已将 \(tracks.count) 首曲目加入播放队列")
-                            }
-                            .disabled(tracks.isEmpty)
-
-                            Button("离线下载整张歌单", systemImage: "arrow.down.circle") {
-                                app.cache.download(tracks: tracks)
-                                app.library.toast("已开始离线下载「\(playlist.name)」")
-                            }
-                            .disabled(tracks.isEmpty)
-
-                            Button("重命名歌单…", systemImage: "pencil") {
-                                app.renamingPlaylist = playlist
-                            }
-                            if playlist.canDelete || !playlist.isFileBacked {
-                                Divider()
-                                Button("删除歌单…", systemImage: "trash", role: .destructive) {
-                                    confirmDelete = true
-                                }
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                        }
-                        .buttonStyle(.glass)
-                        .fixedSize()
-                    }
+                ViewThatFits(in: .horizontal) {
+                    playlistActions(playlist: playlist, tracks: tracks, compact: false)
+                    playlistActions(playlist: playlist, tracks: tracks, compact: true)
                 }
                 .padding(.top, 2)
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 18)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
         .background(
             LinearGradient(
                 colors: [Color.accentColor.opacity(0.12), .clear],
@@ -305,6 +210,118 @@ struct PlaylistDetailView: View {
             )
             .backgroundExtensionEffect()
         )
+    }
+
+    private func playlistActions(playlist: Playlist, tracks: [Track], compact: Bool) -> some View {
+        GlassEffectContainer(spacing: compact ? 6 : 8) {
+            HStack(spacing: compact ? 6 : 8) {
+                Button {
+                    app.player.play(tracks: tracks, startIndex: 0)
+                } label: {
+                    Label("播放", systemImage: "play.fill")
+                }
+                .buttonStyle(.glassProminent)
+                .fixedSize()
+                .disabled(tracks.isEmpty)
+
+                Button {
+                    app.player.playShuffled(tracks: tracks)
+                } label: {
+                    if compact {
+                        Image(systemName: "shuffle")
+                    } else {
+                        Label("随机", systemImage: "shuffle")
+                    }
+                }
+                .buttonStyle(.glass)
+                .fixedSize()
+                .help("随机播放")
+                .disabled(tracks.isEmpty)
+
+                Menu {
+                    ForEach(TrackSortKey.allCases) { key in
+                        if key == .random {
+                            Button("随机打乱") {
+                                pendingSort = PendingPlaylistSort(key: .random, descending: false)
+                            }
+                        } else {
+                            Menu(key.label) {
+                                Button("升序") {
+                                    pendingSort = PendingPlaylistSort(key: key, descending: false)
+                                }
+                                Button("降序") {
+                                    pendingSort = PendingPlaylistSort(key: key, descending: true)
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    if compact {
+                        Image(systemName: "arrow.up.arrow.down")
+                    } else {
+                        Label("排序", systemImage: "arrow.up.arrow.down")
+                    }
+                }
+                .buttonStyle(.glass)
+                .fixedSize()
+                .help("永久排序歌单")
+                .disabled(tracks.count < 2)
+
+                Button {
+                    if isSelecting {
+                        isSelecting = false
+                        selectedOffsets.removeAll()
+                    } else {
+                        isSelecting = true
+                    }
+                } label: {
+                    Image(systemName: isSelecting ? "checkmark.circle.fill" : "checklist")
+                        .foregroundStyle(isSelecting ? Color.accentColor : .primary)
+                }
+                .buttonStyle(.glass)
+                .fixedSize()
+                .disabled(tracks.isEmpty)
+                .help(isSelecting ? "完成多选" : "批量选择")
+
+                let pinned = app.settings.isPinned(playlist.id)
+                Button {
+                    app.settings.togglePinned(playlist.id)
+                } label: {
+                    Image(systemName: pinned ? "pin.fill" : "pin")
+                }
+                .buttonStyle(.glass)
+                .fixedSize()
+                .help(pinned ? "取消固定" : "固定到首页")
+
+                Menu {
+                    Button("全部加入播放队列", systemImage: "text.append") {
+                        app.player.enqueueEnd(tracks)
+                        app.library.toast("已将 \(tracks.count) 首曲目加入播放队列")
+                    }
+                    .disabled(tracks.isEmpty)
+
+                    Button("离线下载整张歌单", systemImage: "arrow.down.circle") {
+                        app.cache.download(tracks: tracks)
+                        app.library.toast("已开始离线下载「\(playlist.name)」")
+                    }
+                    .disabled(tracks.isEmpty)
+
+                    Button("重命名歌单…", systemImage: "pencil") {
+                        app.renamingPlaylist = playlist
+                    }
+                    if playlist.canDelete || !playlist.isFileBacked {
+                        Divider()
+                        Button("删除歌单…", systemImage: "trash", role: .destructive) {
+                            confirmDelete = true
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+                .buttonStyle(.glass)
+                .fixedSize()
+            }
+        }
     }
 
     @ViewBuilder

@@ -9,59 +9,80 @@ struct BottomPlayerBar: View {
     @Namespace private var glassNS
     @State private var isScrubbing = false
     @State private var scrubPositionMs: Double = 0
+    @State private var showingVolumePopover = false
 
     var body: some View {
         let track = app.player.currentTrack
         let duration = max(Double(app.player.durationMs), 1)
         let shownPos = isScrubbing ? scrubPositionMs : Double(app.player.positionMs)
 
-        GlassEffectContainer(spacing: 10) {
-            HStack(spacing: 10) {
+        ViewThatFits(in: .horizontal) {
+            playerBarLayout(track: track, duration: duration, shownPos: shownPos, compact: false)
+            playerBarLayout(track: track, duration: duration, shownPos: shownPos, compact: true)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func playerBarLayout(
+        track: Track?,
+        duration: Double,
+        shownPos: Double,
+        compact: Bool
+    ) -> some View {
+        GlassEffectContainer(spacing: compact ? 6 : 10) {
+            HStack(spacing: compact ? 6 : 10) {
                 // 左胶囊：封面 + 曲目 + 喜欢
-                HStack(spacing: 8) {
+                HStack(spacing: compact ? 6 : 8) {
                     ArtworkView(
                         itemId: track?.effectiveArtItemId,
                         tag: track?.effectiveArtTag,
-                        size: 38,
-                        cornerRadius: 8,
+                        size: compact ? 32 : 38,
+                        cornerRadius: compact ? 7 : 8,
                         requestSize: 192
                     )
 
                     VStack(alignment: .leading, spacing: 2) {
                         if let track {
                             Text(track.name)
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: compact ? 12 : 13, weight: .semibold))
                                 .lineLimit(1)
                             Text(track.artistText.isEmpty ? track.album : track.artistText)
-                                .font(.system(size: 11))
+                                .font(.system(size: compact ? 10.5 : 11))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         } else {
                             Text("留声 Spindle")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: compact ? 12 : 13, weight: .semibold))
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
                             Text("未在播放")
                                 .font(.caption2)
                                 .foregroundStyle(.tertiary)
+                                .lineLimit(1)
                         }
                     }
-                    .frame(minWidth: 64, idealWidth: 136, maxWidth: 176, alignment: .leading)
+                    .frame(
+                        minWidth: compact ? 52 : 96,
+                        idealWidth: compact ? 92 : 144,
+                        maxWidth: compact ? 124 : 180,
+                        alignment: .leading
+                    )
 
                     if let track {
                         Button {
                             app.library.setFavorite(trackId: track.id, favorite: !track.favorite)
                         } label: {
                             Image(systemName: track.favorite ? "heart.fill" : "heart")
-                                .font(.system(size: 13, weight: .medium))
+                                .font(.system(size: compact ? 12 : 13, weight: .medium))
                                 .foregroundStyle(track.favorite ? .pink : .secondary)
-                                .frame(width: 24, height: 24)
+                                .frame(width: compact ? 20 : 24, height: compact ? 20 : 24)
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.leading, 7)
-                .padding(.trailing, 10)
-                .padding(.vertical, 6)
+                .padding(.leading, compact ? 6 : 7)
+                .padding(.trailing, compact ? 8 : 10)
+                .padding(.vertical, compact ? 5 : 6)
                 .contentShape(.capsule)
                 .onTapGesture {
                     if track != nil {
@@ -75,7 +96,7 @@ struct BottomPlayerBar: View {
 
                 // 中胶囊：主播控 + 进度条
                 VStack(spacing: 3) {
-                    HStack(spacing: 14) {
+                    HStack(spacing: compact ? 10 : 14) {
                         Button {
                             app.player.toggleShuffle()
                         } label: {
@@ -131,11 +152,11 @@ struct BottomPlayerBar: View {
                         .buttonStyle(.plain)
                     }
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: compact ? 4 : 6) {
                         Text(Formatters.duration(Int64(shownPos)))
                             .font(.system(size: 10).monospacedDigit())
                             .foregroundStyle(.secondary)
-                            .frame(width: 34, alignment: .trailing)
+                            .frame(width: compact ? 30 : 34, alignment: .trailing)
 
                         Slider(
                             value: Binding(
@@ -156,33 +177,72 @@ struct BottomPlayerBar: View {
                         Text(Formatters.duration(app.player.durationMs))
                             .font(.system(size: 10).monospacedDigit())
                             .foregroundStyle(.secondary)
-                            .frame(width: 34, alignment: .leading)
+                            .frame(width: compact ? 30 : 34, alignment: .leading)
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .frame(minWidth: 180, idealWidth: 320, maxWidth: 420)
+                .padding(.horizontal, compact ? 10 : 14)
+                .padding(.vertical, compact ? 5 : 6)
+                .frame(
+                    minWidth: compact ? 156 : 210,
+                    idealWidth: compact ? 220 : 320,
+                    maxWidth: compact ? 290 : 420
+                )
                 .glassEffect(.regular, in: .capsule)
                 .glassEffectID("transport", in: glassNS)
 
                 // 右胶囊：倍速/定时、音量、歌词、队列
-                HStack(spacing: 8) {
+                HStack(spacing: compact ? 8 : 8) {
                     PlaybackSpeedAndTimerMenu(onDarkSurface: false)
 
-                    HStack(spacing: 4) {
-                        Image(systemName: volumeIcon)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 14)
-                        Slider(
-                            value: Binding(
-                                get: { Double(app.player.volume) },
-                                set: { app.player.volume = Float($0) }
-                            ),
-                            in: 0...1
-                        )
-                        .controlSize(.mini)
-                        .frame(width: 52)
+                    if compact {
+                        Button {
+                            showingVolumePopover.toggle()
+                        } label: {
+                            Image(systemName: volumeIcon)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 16, height: 16)
+                        }
+                        .buttonStyle(.plain)
+                        .help("调节音量")
+                        .popover(isPresented: $showingVolumePopover, arrowEdge: .top) {
+                            HStack(spacing: 8) {
+                                Image(systemName: volumeIcon)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 16)
+                                Slider(
+                                    value: Binding(
+                                        get: { Double(app.player.volume) },
+                                        set: { app.player.volume = Float($0) }
+                                    ),
+                                    in: 0...1
+                                )
+                                .frame(width: 120)
+                                Text("\(Int((app.player.volume * 100).rounded()))%")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 34, alignment: .trailing)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                        }
+                    } else {
+                        HStack(spacing: 4) {
+                            Image(systemName: volumeIcon)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 14)
+                            Slider(
+                                value: Binding(
+                                    get: { Double(app.player.volume) },
+                                    set: { app.player.volume = Float($0) }
+                                ),
+                                in: 0...1
+                            )
+                            .controlSize(.mini)
+                            .frame(width: 52)
+                        }
                     }
 
                     Button {
@@ -203,12 +263,12 @@ struct BottomPlayerBar: View {
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 11)
+                .padding(.horizontal, compact ? 10 : 12)
+                .padding(.vertical, compact ? 10 : 11)
                 .glassEffect(.regular, in: .capsule)
                 .glassEffectID("utilities", in: glassNS)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, compact ? 10 : 14)
             .padding(.top, 4)
             .padding(.bottom, 10)
             .frame(maxWidth: .infinity)
@@ -292,7 +352,7 @@ private struct PlaybackSpeedAndTimerMenu: View {
             }
         }
         .menuStyle(.borderlessButton)
-        .menuIndicator(onDarkSurface ? .hidden : .visible)
+        .menuIndicator(.hidden)
         .fixedSize()
         .help("均衡器、播放倍速与定时停止")
     }
@@ -495,6 +555,7 @@ struct QueuePaneView: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)

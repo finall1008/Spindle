@@ -17,101 +17,28 @@ struct SmartPlaylistDetailView: View {
             let tracks = sp.evaluate(tracks: app.library.snapshot.tracks.values)
             let pinKey = "smart:\(sp.id)"
             VStack(spacing: 0) {
-                HStack(alignment: .bottom, spacing: 22) {
-                    PlaylistMosaicArtwork(tracks: tracks, size: 154, cornerRadius: 16)
+                HStack(alignment: .bottom, spacing: 18) {
+                    PlaylistMosaicArtwork(tracks: tracks, size: 132, cornerRadius: 16)
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text(sp.name)
-                            .font(.system(size: 28, weight: .bold))
+                            .font(.system(size: 26, weight: .bold))
+                            .lineLimit(1)
 
                         Text("\(tracks.count) 首 · \(Formatters.totalDuration(tracks.reduce(0) { $0 + $1.durationMs }))")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
 
-                        GlassEffectContainer(spacing: 8) {
-                            HStack(spacing: 8) {
-                                Button {
-                                    app.player.play(tracks: tracks, startIndex: 0)
-                                } label: {
-                                    Label("播放", systemImage: "play.fill")
-                                }
-                                .buttonStyle(.glassProminent)
-                                .fixedSize()
-                                .disabled(tracks.isEmpty)
-
-                                Button {
-                                    app.player.playShuffled(tracks: tracks)
-                                } label: {
-                                    Label("随机", systemImage: "shuffle")
-                                }
-                                .buttonStyle(.glass)
-                                .fixedSize()
-                                .disabled(tracks.isEmpty)
-
-                                Button {
-                                    app.editingSmartPlaylist = sp
-                                } label: {
-                                    Label("规则", systemImage: "slider.horizontal.3")
-                                }
-                                .buttonStyle(.glass)
-                                .fixedSize()
-
-                                Button {
-                                    app.cache.download(tracks: tracks)
-                                    app.library.toast("已开始离线下载「\(sp.name)」（\(tracks.count) 首）")
-                                } label: {
-                                    Image(systemName: "arrow.down.circle")
-                                }
-                                .buttonStyle(.glass)
-                                .fixedSize()
-                                .help("离线下载全部")
-                                .disabled(tracks.isEmpty)
-
-                                Button {
-                                    savingToEmby = true
-                                    Task {
-                                        do {
-                                            let newId = try await app.library.createPlaylist(name: sp.name, trackIds: tracks.map(\.id))
-                                            app.selection = .playlist(newId)
-                                        } catch {
-                                            app.library.toast("保存失败：\(error.localizedDescription)")
-                                        }
-                                        savingToEmby = false
-                                    }
-                                } label: {
-                                    Image(systemName: "square.and.arrow.down")
-                                }
-                                .buttonStyle(.glass)
-                                .fixedSize()
-                                .help("存为歌单")
-                                .disabled(savingToEmby || tracks.isEmpty)
-
-                                let pinned = app.settings.isPinned(pinKey)
-                                Button {
-                                    app.settings.togglePinned(pinKey)
-                                } label: {
-                                    Image(systemName: pinned ? "pin.fill" : "pin")
-                                }
-                                .buttonStyle(.glass)
-                                .fixedSize()
-                                .help(pinned ? "取消固定" : "固定到首页")
-
-                                Button(role: .destructive) {
-                                    confirmDelete = true
-                                } label: {
-                                    Image(systemName: "trash")
-                                }
-                                .buttonStyle(.glass)
-                                .fixedSize()
-                                .help("删除")
-                            }
+                        ViewThatFits(in: .horizontal) {
+                            smartPlaylistActions(sp: sp, tracks: tracks, pinKey: pinKey, compact: false)
+                            smartPlaylistActions(sp: sp, tracks: tracks, pinKey: pinKey, compact: true)
                         }
                         .padding(.top, 4)
                     }
-                    Spacer()
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 22)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 18)
                 .background(
                     LinearGradient(
                         colors: [Color.purple.opacity(0.14), Color.accentColor.opacity(0.08), .clear],
@@ -151,6 +78,102 @@ struct SmartPlaylistDetailView: View {
             }
         } else {
             ContentUnavailableView("智能歌单不存在", systemImage: "wand.and.stars")
+        }
+    }
+
+    private func smartPlaylistActions(
+        sp: SmartPlaylist,
+        tracks: [Track],
+        pinKey: String,
+        compact: Bool
+    ) -> some View {
+        GlassEffectContainer(spacing: compact ? 6 : 8) {
+            HStack(spacing: compact ? 6 : 8) {
+                Button {
+                    app.player.play(tracks: tracks, startIndex: 0)
+                } label: {
+                    Label("播放", systemImage: "play.fill")
+                }
+                .buttonStyle(.glassProminent)
+                .fixedSize()
+                .disabled(tracks.isEmpty)
+
+                Button {
+                    app.player.playShuffled(tracks: tracks)
+                } label: {
+                    if compact {
+                        Image(systemName: "shuffle")
+                    } else {
+                        Label("随机", systemImage: "shuffle")
+                    }
+                }
+                .buttonStyle(.glass)
+                .fixedSize()
+                .help("随机播放")
+                .disabled(tracks.isEmpty)
+
+                Button {
+                    app.editingSmartPlaylist = sp
+                } label: {
+                    if compact {
+                        Image(systemName: "slider.horizontal.3")
+                    } else {
+                        Label("规则", systemImage: "slider.horizontal.3")
+                    }
+                }
+                .buttonStyle(.glass)
+                .fixedSize()
+                .help("编辑规则")
+
+                Button {
+                    app.cache.download(tracks: tracks)
+                    app.library.toast("已开始离线下载「\(sp.name)」（\(tracks.count) 首）")
+                } label: {
+                    Image(systemName: "arrow.down.circle")
+                }
+                .buttonStyle(.glass)
+                .fixedSize()
+                .help("离线下载全部")
+                .disabled(tracks.isEmpty)
+
+                Button {
+                    savingToEmby = true
+                    Task {
+                        do {
+                            let newId = try await app.library.createPlaylist(name: sp.name, trackIds: tracks.map(\.id))
+                            app.selection = .playlist(newId)
+                        } catch {
+                            app.library.toast("保存失败：\(error.localizedDescription)")
+                        }
+                        savingToEmby = false
+                    }
+                } label: {
+                    Image(systemName: "square.and.arrow.down")
+                }
+                .buttonStyle(.glass)
+                .fixedSize()
+                .help("存为歌单")
+                .disabled(savingToEmby || tracks.isEmpty)
+
+                let pinned = app.settings.isPinned(pinKey)
+                Button {
+                    app.settings.togglePinned(pinKey)
+                } label: {
+                    Image(systemName: pinned ? "pin.fill" : "pin")
+                }
+                .buttonStyle(.glass)
+                .fixedSize()
+                .help(pinned ? "取消固定" : "固定到首页")
+
+                Button(role: .destructive) {
+                    confirmDelete = true
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.glass)
+                .fixedSize()
+                .help("删除")
+            }
         }
     }
 }

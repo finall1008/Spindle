@@ -53,57 +53,18 @@ struct SongsCollectionView: View {
                         .font(.caption)
                     TextField("过滤当前列表…", text: $filterText)
                         .textFieldStyle(.plain)
-                        .frame(width: 150)
+                        .frame(minWidth: 72, idealWidth: 130, maxWidth: 150)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .glassEffect(.regular, in: .capsule)
 
-                Menu {
-                    ForEach(TrackSortKey.allCases) { key in
-                        Button {
-                            if sortKey == key {
-                                descending.toggle()
-                            } else {
-                                sortKey = key
-                                descending = (key == .dateAdded || key == .playCount || key == .lastPlayed || key == .year)
-                            }
-                        } label: {
-                            HStack {
-                                Text(key.label)
-                                if sortKey == key {
-                                    Image(systemName: descending ? "arrow.down" : "arrow.up")
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    Label("\(sortKey.label)\(sortKey == .random ? "" : (descending ? " ↓" : " ↑"))", systemImage: "arrow.up.arrow.down")
-                }
-                .buttonStyle(.glass)
-                .fixedSize()
-
-                GlassEffectContainer(spacing: 8) {
-                    HStack(spacing: 8) {
-                        Button {
-                            app.player.play(tracks: list, startIndex: 0)
-                        } label: {
-                            Label("播放", systemImage: "play.fill")
-                        }
-                        .buttonStyle(.glassProminent)
-                        .disabled(list.isEmpty)
-
-                        Button {
-                            app.player.playShuffled(tracks: list)
-                        } label: {
-                            Label("随机", systemImage: "shuffle")
-                        }
-                        .buttonStyle(.glass)
-                        .disabled(list.isEmpty)
-                    }
+                ViewThatFits(in: .horizontal) {
+                    songsToolbarActions(list: list, compact: false)
+                    songsToolbarActions(list: list, compact: true)
                 }
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, 20)
             .padding(.vertical, 14)
 
             if list.isEmpty {
@@ -266,6 +227,71 @@ struct SongsCollectionView: View {
             }
         }
         .navigationTitle(title)
+    }
+
+    private func songsToolbarActions(list: [Track], compact: Bool) -> some View {
+        HStack(spacing: compact ? 6 : 10) {
+            Menu {
+                ForEach(TrackSortKey.allCases) { key in
+                    Button {
+                        if sortKey == key {
+                            descending.toggle()
+                        } else {
+                            sortKey = key
+                            descending = (key == .dateAdded || key == .playCount || key == .lastPlayed || key == .year)
+                        }
+                    } label: {
+                        HStack {
+                            Text(key.label)
+                            if sortKey == key {
+                                Image(systemName: descending ? "arrow.down" : "arrow.up")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                if compact {
+                    Image(systemName: "arrow.up.arrow.down")
+                } else {
+                    Label("\(sortKey.label)\(sortKey == .random ? "" : (descending ? " ↓" : " ↑"))", systemImage: "arrow.up.arrow.down")
+                }
+            }
+            .buttonStyle(.glass)
+            .fixedSize()
+            .help("排序：\(sortKey.label)")
+
+            GlassEffectContainer(spacing: compact ? 6 : 8) {
+                HStack(spacing: compact ? 6 : 8) {
+                    Button {
+                        app.player.play(tracks: list, startIndex: 0)
+                    } label: {
+                        if compact {
+                            Image(systemName: "play.fill")
+                        } else {
+                            Label("播放", systemImage: "play.fill")
+                        }
+                    }
+                    .buttonStyle(.glassProminent)
+                    .fixedSize()
+                    .help("播放全部")
+                    .disabled(list.isEmpty)
+
+                    Button {
+                        app.player.playShuffled(tracks: list)
+                    } label: {
+                        if compact {
+                            Image(systemName: "shuffle")
+                        } else {
+                            Label("随机", systemImage: "shuffle")
+                        }
+                    }
+                    .buttonStyle(.glass)
+                    .fixedSize()
+                    .help("随机播放")
+                    .disabled(list.isEmpty)
+                }
+            }
+        }
     }
 }
 
@@ -516,11 +542,11 @@ struct AlbumDetailView: View {
             let multiDisc = Set(list.map { $0.discNumber ?? 1 }).count > 1
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    HStack(alignment: .bottom, spacing: 24) {
+                    HStack(alignment: .bottom, spacing: 20) {
                         ArtworkView(
                             itemId: album.effectiveArtItemId,
                             tag: album.imageTag,
-                            size: 200,
+                            size: 168,
                             cornerRadius: 16,
                             requestSize: 512,
                             placeholderSymbol: "square.stack"
@@ -529,7 +555,8 @@ struct AlbumDetailView: View {
 
                         VStack(alignment: .leading, spacing: 6) {
                             Text(album.name)
-                                .font(.system(size: 30, weight: .bold))
+                                .font(.system(size: 28, weight: .bold))
+                                .lineLimit(2)
                             HStack(spacing: 8) {
                                 if let aid = album.albumArtistId {
                                     Button(album.albumArtist) { app.openArtist(aid) }
@@ -552,58 +579,20 @@ struct AlbumDetailView: View {
                                 }
                                 Text("· \(list.count) 首 · \(Formatters.totalDuration(list.reduce(0) { $0 + $1.durationMs }))")
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
                             .font(.subheadline)
 
-                            GlassEffectContainer(spacing: 8) {
-                                HStack(spacing: 8) {
-                                    Button {
-                                        app.player.play(tracks: list, startIndex: 0)
-                                    } label: {
-                                        Label("播放", systemImage: "play.fill")
-                                    }
-                                    .buttonStyle(.glassProminent)
-                                    .fixedSize()
-
-                                    Button {
-                                        app.player.playShuffled(tracks: list)
-                                    } label: {
-                                        Label("随机", systemImage: "shuffle")
-                                    }
-                                    .buttonStyle(.glass)
-                                    .fixedSize()
-
-                                    Button {
-                                        app.addToPlaylistTracks = list
-                                    } label: {
-                                        Label("加入歌单", systemImage: "plus.rectangle.on.folder")
-                                    }
-                                    .buttonStyle(.glass)
-                                    .fixedSize()
-
-                                    Button {
-                                        if allDownloaded {
-                                            confirmRemoveDownloads = true
-                                        } else {
-                                            app.cache.download(tracks: list)
-                                            app.library.toast("已开始离线下载专辑")
-                                        }
-                                    } label: {
-                                        Image(systemName: allDownloaded ? "checkmark.circle.fill" : "arrow.down.circle")
-                                            .foregroundStyle(allDownloaded ? Color.accentColor : .primary)
-                                    }
-                                    .buttonStyle(.glass)
-                                    .fixedSize()
-                                    .disabled(list.isEmpty)
-                                    .help(allDownloaded ? "删除专辑离线下载" : "下载专辑")
-                                }
+                            ViewThatFits(in: .horizontal) {
+                                albumActions(list: list, allDownloaded: allDownloaded, compact: false)
+                                albumActions(list: list, allDownloaded: allDownloaded, compact: true)
                             }
                             .padding(.top, 6)
                         }
-                        Spacer()
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 24)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 20)
                     .background(
                         LinearGradient(
                             colors: [Color.accentColor.opacity(0.14), .clear],
@@ -651,6 +640,62 @@ struct AlbumDetailView: View {
             }
         } else {
             ContentUnavailableView("找不到该专辑", systemImage: "square.stack")
+        }
+    }
+
+    private func albumActions(list: [Track], allDownloaded: Bool, compact: Bool) -> some View {
+        GlassEffectContainer(spacing: compact ? 6 : 8) {
+            HStack(spacing: compact ? 6 : 8) {
+                Button {
+                    app.player.play(tracks: list, startIndex: 0)
+                } label: {
+                    Label("播放", systemImage: "play.fill")
+                }
+                .buttonStyle(.glassProminent)
+                .fixedSize()
+
+                Button {
+                    app.player.playShuffled(tracks: list)
+                } label: {
+                    if compact {
+                        Image(systemName: "shuffle")
+                    } else {
+                        Label("随机", systemImage: "shuffle")
+                    }
+                }
+                .buttonStyle(.glass)
+                .fixedSize()
+                .help("随机播放")
+
+                Button {
+                    app.addToPlaylistTracks = list
+                } label: {
+                    if compact {
+                        Image(systemName: "plus.rectangle.on.folder")
+                    } else {
+                        Label("加入歌单", systemImage: "plus.rectangle.on.folder")
+                    }
+                }
+                .buttonStyle(.glass)
+                .fixedSize()
+                .help("加入歌单")
+
+                Button {
+                    if allDownloaded {
+                        confirmRemoveDownloads = true
+                    } else {
+                        app.cache.download(tracks: list)
+                        app.library.toast("已开始离线下载专辑")
+                    }
+                } label: {
+                    Image(systemName: allDownloaded ? "checkmark.circle.fill" : "arrow.down.circle")
+                        .foregroundStyle(allDownloaded ? Color.accentColor : .primary)
+                }
+                .buttonStyle(.glass)
+                .fixedSize()
+                .disabled(list.isEmpty)
+                .help(allDownloaded ? "删除专辑离线下载" : "下载专辑")
+            }
         }
     }
 }
