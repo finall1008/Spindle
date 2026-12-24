@@ -167,37 +167,7 @@ struct BottomPlayerBar: View {
 
                 // 右胶囊：倍速/定时、音量、歌词、队列
                 HStack(spacing: 8) {
-                    Menu {
-                        Section("播放倍速") {
-                            ForEach([Float(0.75), 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
-                                Button {
-                                    app.player.playbackRate = rate
-                                } label: {
-                                    HStack {
-                                        Text(String(format: "%.2gx", rate))
-                                        if abs(app.player.playbackRate - rate) < 0.01 {
-                                            Image(systemName: "checkmark")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Section("定时停止") {
-                            Button("关闭定时") { app.player.setSleepTimer(minutes: nil) }
-                            ForEach([15, 30, 45, 60, 90], id: \.self) { mins in
-                                Button("\(mins) 分钟后停止") {
-                                    app.player.setSleepTimer(minutes: mins)
-                                    app.library.toast("将在 \(mins) 分钟后停止播放")
-                                }
-                            }
-                        }
-                    } label: {
-                        Image(systemName: app.player.sleepTimerEnd != nil ? "moon.zzz.fill" : "gauge.with.needle")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(app.player.sleepTimerEnd != nil || abs(app.player.playbackRate - 1.0) > 0.01 ? Color.accentColor : .secondary)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
+                    PlaybackSpeedAndTimerMenu(onDarkSurface: false)
 
                     HStack(spacing: 4) {
                         Image(systemName: volumeIcon)
@@ -253,6 +223,76 @@ struct BottomPlayerBar: View {
     }
 }
 
+private struct PlaybackSpeedAndTimerMenu: View {
+    @Environment(AppModel.self) private var app
+    let onDarkSurface: Bool
+
+    private var sleepCancelTitle: String {
+        guard let end = app.player.sleepTimerEnd else { return "关闭定时" }
+        let remainingSec = max(0, end.timeIntervalSinceNow)
+        let remainingMins = max(1, Int(ceil(remainingSec / 60.0)))
+        return "取消定时（剩 \(remainingMins) 分钟）"
+    }
+
+    private var isCustomActive: Bool {
+        app.player.sleepTimerEnd != nil || abs(app.player.playbackRate - 1.0) > 0.01
+    }
+
+    var body: some View {
+        Menu {
+            Section("播放倍速") {
+                ForEach([Float(0.75), 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
+                    Button {
+                        app.player.playbackRate = rate
+                    } label: {
+                        HStack {
+                            Text(String(format: "%.2gx", rate))
+                            if abs(app.player.playbackRate - rate) < 0.01 {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            }
+            Section("定时停止") {
+                if app.player.sleepTimerEnd != nil {
+                    Button(sleepCancelTitle, role: .destructive) {
+                        app.player.setSleepTimer(minutes: nil)
+                        app.library.toast("已取消定时停止")
+                    }
+                } else {
+                    Button("关闭定时") {
+                        app.player.setSleepTimer(minutes: nil)
+                    }
+                    .disabled(true)
+                }
+                ForEach([15, 30, 45, 60, 90], id: \.self) { mins in
+                    Button("\(mins) 分钟后停止") {
+                        app.player.setSleepTimer(minutes: mins)
+                        app.library.toast("将在 \(mins) 分钟后停止播放")
+                    }
+                }
+            }
+        } label: {
+            if onDarkSurface {
+                Image(systemName: app.player.sleepTimerEnd != nil ? "moon.zzz.fill" : "gauge.with.needle")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(isCustomActive ? Color.accentColor : .white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+            } else {
+                Image(systemName: app.player.sleepTimerEnd != nil ? "moon.zzz.fill" : "gauge.with.needle")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(isCustomActive ? Color.accentColor : .secondary)
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(onDarkSurface ? .hidden : .visible)
+        .fixedSize()
+        .help("播放倍速与定时停止")
+    }
+}
+
 // MARK: - Right Inspector (Lyrics & Queue)
 
 struct InspectorPanelView: View {
@@ -287,6 +327,9 @@ struct LyricsPaneView: View {
     @Environment(AppModel.self) private var app
     var largeStyle: Bool = false
 
+    @State private var userScrolling = false
+    @State private var resumeFollowTask: Task<Void, Never>?
+
     private var activeIndex: Int? {
         let lines = app.player.currentLyrics
         let pos = app.player.positionMs
@@ -297,6 +340,23 @@ struct LyricsPaneView: View {
             }
         }
         return best
+    }
+
+    private func pauseAutoScroll() {
+        resumeFollowTask?.cancel()
+        resumeFollowTask = nil
+        if !userScrolling {
+            userScrolling = true
+        }
+    }
+
+    private func scheduleResumeAutoScroll() {
+        resumeFollowTask?.cancel()
+        resumeFollowTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            userScrolling = false
+        }
     }
 
     var body: some View {
@@ -327,6 +387,9 @@ struct LyricsPaneView: View {
                                 .id(idx)
                                 .onTapGesture {
                                     if let ms = line.timeMs {
+                                        resumeFollowTask?.cancel()
+                                        resumeFollowTask = nil
+                                        userScrolling = false
                                         app.player.seek(toMs: ms)
                                     }
                                 }
@@ -336,11 +399,43 @@ struct LyricsPaneView: View {
                     .padding(.vertical, largeStyle ? 56 : 24)
                 }
                 .scrollEdgeEffectStyle(.soft, for: .vertical)
+                .onScrollPhaseChange { _, newPhase in
+                    switch newPhase {
+                    case .tracking, .interacting:
+                        pauseAutoScroll()
+                    case .decelerating:
+                        if userScrolling {
+                            resumeFollowTask?.cancel()
+                            resumeFollowTask = nil
+                        }
+                    case .idle:
+                        if userScrolling {
+                            scheduleResumeAutoScroll()
+                        }
+                    case .animating:
+                        break
+                    }
+                }
                 .onChange(of: activeIndex) { _, newIdx in
-                    guard let newIdx else { return }
+                    guard !userScrolling, let newIdx else { return }
                     withAnimation(.spring(duration: 0.45, bounce: 0.05)) {
                         proxy.scrollTo(newIdx, anchor: .center)
                     }
+                }
+                .onChange(of: userScrolling) { _, isScrolling in
+                    guard !isScrolling, let idx = activeIndex else { return }
+                    withAnimation(.spring(duration: 0.45, bounce: 0.05)) {
+                        proxy.scrollTo(idx, anchor: .center)
+                    }
+                }
+                .onChange(of: app.player.currentTrack?.id) { _, _ in
+                    resumeFollowTask?.cancel()
+                    resumeFollowTask = nil
+                    userScrolling = false
+                }
+                .onDisappear {
+                    resumeFollowTask?.cancel()
+                    resumeFollowTask = nil
                 }
             }
         }
@@ -352,29 +447,46 @@ struct QueuePaneView: View {
 
     var body: some View {
         let tracks = app.player.queueTracks
+        let currentIndex = app.player.queue.currentIndex
+        let remainingSlice: ArraySlice<Track> = tracks.isEmpty
+            ? []
+            : tracks[min(max(currentIndex, 0), tracks.count)...]
+        let remainingCount = remainingSlice.count
+        let remainingMs = remainingSlice.reduce(Int64(0)) { $0 + $1.durationMs }
+
         VStack(spacing: 0) {
-            HStack {
-                Text("\(tracks.count) 首曲目")
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text("播放队列")
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                    if app.player.queue.shuffleEnabled {
+                        Button {
+                            app.player.reshuffle()
+                        } label: {
+                            Label("重新打乱", systemImage: "shuffle")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.glass)
+                        .controlSize(.mini)
+                    }
+                    Button("清空") {
+                        app.player.stopAndClear()
+                    }
+                    .buttonStyle(.plain)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Spacer()
-                if app.player.queue.shuffleEnabled {
-                    Button {
-                        app.player.reshuffle()
-                    } label: {
-                        Label("重新打乱", systemImage: "shuffle")
-                            .font(.caption)
-                    }
-                    .buttonStyle(.glass)
-                    .controlSize(.mini)
+                    .disabled(tracks.isEmpty)
                 }
-                Button("清空") {
-                    app.player.stopAndClear()
-                }
-                .buttonStyle(.plain)
-                .font(.caption)
+
+                Text(
+                    tracks.isEmpty
+                        ? "0 首曲目"
+                        : "共 \(tracks.count) 首 · 剩余 \(remainingCount) 首 · \(Formatters.totalDuration(remainingMs))"
+                )
+                .font(.caption2)
                 .foregroundStyle(.secondary)
-                .disabled(tracks.isEmpty)
+                .lineLimit(1)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
@@ -491,7 +603,7 @@ struct NowPlayingOverlayView: View {
             }
 
             VStack(spacing: 0) {
-                HStack {
+                HStack(spacing: 10) {
                     Button {
                         withAnimation(.spring(duration: 0.32, bounce: 0.08)) {
                             app.nowPlayingExpanded = false
@@ -505,8 +617,73 @@ struct NowPlayingOverlayView: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(.white)
                     .glassEffect(.regular.interactive(), in: .capsule)
+                    .keyboardShortcut(.escape, modifiers: [])
 
                     Spacer()
+
+                    GlassEffectContainer(spacing: 8) {
+                        HStack(spacing: 8) {
+                            PlaybackSpeedAndTimerMenu(onDarkSurface: true)
+                                .glassEffect(.regular.interactive(), in: .capsule)
+
+                            if let track {
+                                Menu {
+                                    Button("下一首播放", systemImage: "text.insert") {
+                                        app.player.enqueueNext([track])
+                                        app.library.toast("已添加到下一首播放")
+                                    }
+                                    Button("加入队列末尾", systemImage: "text.append") {
+                                        app.player.enqueueEnd([track])
+                                        app.library.toast("已加入播放队列")
+                                    }
+                                    Divider()
+                                    Button("添加到歌单…", systemImage: "plus.rectangle.on.folder") {
+                                        app.addToPlaylistTracks = [track]
+                                    }
+                                    Button("即时混音", systemImage: "sparkles") {
+                                        app.startInstantMix(for: track)
+                                    }
+                                    Divider()
+                                    if let albumId = track.albumId {
+                                        Button("查看专辑", systemImage: "square.stack") {
+                                            app.openAlbum(albumId)
+                                        }
+                                    }
+                                    if let artistId = track.artistIds.first ?? track.albumArtistId {
+                                        Button("查看艺术家", systemImage: "music.mic") {
+                                            app.openArtist(artistId)
+                                        }
+                                    }
+                                    Button("编辑元数据…", systemImage: "pencil") {
+                                        app.editingTrack = track
+                                    }
+                                    Divider()
+                                    if app.cache.isDownloaded(track.id) {
+                                        Button("删除离线文件", systemImage: "trash", role: .destructive) {
+                                            app.cache.removeDownload(trackId: track.id)
+                                            app.library.toast("已删除离线文件")
+                                        }
+                                    } else {
+                                        Button("离线下载", systemImage: "arrow.down.circle") {
+                                            app.cache.download(track: track)
+                                            app.library.toast("已开始离线下载")
+                                        }
+                                    }
+                                } label: {
+                                    Image(systemName: "ellipsis")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 7)
+                                }
+                                .menuStyle(.borderlessButton)
+                                .menuIndicator(.hidden)
+                                .fixedSize()
+                                .glassEffect(.regular.interactive(), in: .capsule)
+                                .help("更多操作")
+                            }
+                        }
+                    }
 
                     Picker("", selection: $rightMode) {
                         ForEach(InspectorTab.allCases) { tab in
@@ -551,10 +728,47 @@ struct NowPlayingOverlayView: View {
                                 }
                             }
 
-                            Text(track?.artistText ?? "")
-                                .font(.title3)
-                                .foregroundStyle(.white.opacity(0.72))
-                                .lineLimit(1)
+                            if let track {
+                                if !track.artistText.isEmpty {
+                                    if let artistId = track.artistIds.first ?? track.albumArtistId {
+                                        Button {
+                                            app.openArtist(artistId)
+                                        } label: {
+                                            Text(track.artistText)
+                                                .font(.title3)
+                                                .foregroundStyle(.white.opacity(0.78))
+                                                .lineLimit(1)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("查看艺术家")
+                                    } else {
+                                        Text(track.artistText)
+                                            .font(.title3)
+                                            .foregroundStyle(.white.opacity(0.72))
+                                            .lineLimit(1)
+                                    }
+                                }
+
+                                if !track.album.isEmpty {
+                                    if let albumId = track.albumId {
+                                        Button {
+                                            app.openAlbum(albumId)
+                                        } label: {
+                                            Text(track.album)
+                                                .font(.subheadline)
+                                                .foregroundStyle(.white.opacity(0.56))
+                                                .lineLimit(1)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("查看专辑")
+                                    } else {
+                                        Text(track.album)
+                                            .font(.subheadline)
+                                            .foregroundStyle(.white.opacity(0.56))
+                                            .lineLimit(1)
+                                    }
+                                }
+                            }
 
                             if let spec = track?.audioSpecSummary, !spec.isEmpty {
                                 Text(spec)

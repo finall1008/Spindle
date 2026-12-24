@@ -3,6 +3,7 @@ import SwiftUI
 
 struct HomeView: View {
     @Environment(AppModel.self) private var app
+    @State private var randomAlbumIds: [String] = []
 
     private var pinnedItems: [PinnedCardItem] {
         var out: [PinnedCardItem] = []
@@ -31,6 +32,14 @@ struct HomeView: View {
 
     private var recentTracks: [Track] {
         Array(app.library.snapshot.tracks.values.filter { $0.lastPlayed > 0 }.sorted(by: .lastPlayed, descending: true).prefix(8))
+    }
+
+    private var randomAlbums: [Album] {
+        randomAlbumIds.compactMap { app.library.snapshot.albums[$0] }
+    }
+
+    private func refreshRandomAlbums() {
+        randomAlbumIds = Array(app.library.snapshot.albums.values.shuffled().prefix(12)).map(\.id)
     }
 
     var body: some View {
@@ -110,11 +119,43 @@ struct HomeView: View {
                         }
                     }
                 }
+
+                if !randomAlbums.isEmpty {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack {
+                            SectionHeader(title: "随便听听", subtitle: nil)
+                            Spacer()
+                            Button {
+                                refreshRandomAlbums()
+                            } label: {
+                                Label("换一批", systemImage: "arrow.clockwise")
+                            }
+                            .buttonStyle(.glass)
+                            .controlSize(.small)
+                        }
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 16) {
+                                ForEach(randomAlbums) { album in
+                                    AlbumCardView(album: album, width: 158)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
             }
             .padding(.horizontal, 28)
             .padding(.vertical, 20)
         }
         .navigationTitle("首页")
+        .onAppear {
+            if randomAlbums.isEmpty && !app.library.snapshot.albums.isEmpty {
+                refreshRandomAlbums()
+            }
+        }
+        .onChange(of: app.library.snapshot.albums.count) { _, _ in
+            refreshRandomAlbums()
+        }
     }
 
     private var headerBanner: some View {

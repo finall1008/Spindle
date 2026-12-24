@@ -131,6 +131,7 @@ public final class AppModel {
         client.session = nil
         settings.session = nil
         library.clear()
+        cache.clearAllDownloads()
         selection = .home
     }
 
@@ -153,10 +154,17 @@ public final class AppModel {
         Task {
             do {
                 let ids = try await library.instantMix(itemId: track.id)
-                let mixTracks = library.tracks(for: ids)
-                if mixTracks.isEmpty {
+                var seen = Set<String>([track.id])
+                var rest: [Track] = []
+                for candidate in library.tracks(for: ids) {
+                    if seen.insert(candidate.id).inserted {
+                        rest.append(candidate)
+                    }
+                }
+                if rest.isEmpty {
                     library.toast("没有生成即时混音")
                 } else {
+                    let mixTracks = [track] + rest
                     player.play(tracks: mixTracks, startIndex: 0, shuffle: false)
                     library.toast("已开始即时混音（\(mixTracks.count) 首）")
                 }

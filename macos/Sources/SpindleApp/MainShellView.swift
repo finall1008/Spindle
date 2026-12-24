@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MainShellView: View {
     @Environment(AppModel.self) private var app
+    @State private var deletingPlaylist: Playlist?
 
     var body: some View {
         @Bindable var bindApp = app
@@ -116,6 +117,32 @@ struct MainShellView: View {
         }
         .sheet(item: $bindApp.renamingPlaylist) { pl in
             RenamePlaylistSheet(playlist: pl)
+        }
+        .alert(
+            "删除歌单「\(deletingPlaylist?.name ?? "")」？",
+            isPresented: Binding(
+                get: { deletingPlaylist != nil },
+                set: { if !$0 { deletingPlaylist = nil } }
+            ),
+            presenting: deletingPlaylist
+        ) { pl in
+            Button("取消", role: .cancel) { deletingPlaylist = nil }
+            Button("删除", role: .destructive) {
+                let targetId = pl.id
+                deletingPlaylist = nil
+                Task {
+                    do {
+                        try await app.library.deletePlaylist(playlistId: targetId)
+                        if app.selection == .playlist(targetId) {
+                            app.selection = .home
+                        }
+                    } catch {
+                        app.library.toast("删除失败：\(error.localizedDescription)")
+                    }
+                }
+            }
+        } message: { _ in
+            Text("此操作会同步删除 Emby 服务器上的该歌单。")
         }
     }
 
@@ -231,6 +258,12 @@ struct MainShellView: View {
                         Divider()
                         Button("离线下载整单", systemImage: "arrow.down.circle") {
                             app.cache.download(tracks: tracks)
+                        }
+                        if pl.canDelete || !pl.isFileBacked {
+                            Divider()
+                            Button("删除歌单…", systemImage: "trash", role: .destructive) {
+                                deletingPlaylist = pl
+                            }
                         }
                     }
                 }

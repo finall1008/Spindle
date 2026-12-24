@@ -42,26 +42,30 @@ struct AddToPlaylistSheet: View {
             ScrollView {
                 VStack(spacing: 6) {
                     ForEach(app.library.snapshot.playlists) { pl in
+                        let ids = app.library.playlistTrackIds(playlistId: pl.id)
+                        let plTracks = app.library.tracks(for: ids)
+                        let alreadyContains = tracks.count == 1 && ids.contains(tracks[0].id)
                         Button {
                             app.library.addToPlaylist(playlistId: pl.id, trackIds: tracks.map(\.id))
                             app.library.toast("已添加到「\(pl.name)」")
                             dismiss()
                         } label: {
-                            HStack {
-                                Image(systemName: "music.note.list")
-                                    .foregroundStyle(Color.accentColor)
+                            HStack(spacing: 12) {
+                                PlaylistMosaicArtwork(tracks: plTracks, size: 42, cornerRadius: 8)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(pl.name).font(.body.weight(.medium))
-                                    Text("\(app.library.playlistTrackIds(playlistId: pl.id).count) 首")
+                                    Text(pl.name)
+                                        .font(.body.weight(.medium))
+                                        .lineLimit(1)
+                                    Text(alreadyContains ? "\(ids.count) 首 · 已包含这首歌" : "\(ids.count) 首")
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(alreadyContains ? Color.accentColor : .secondary)
                                 }
                                 Spacer()
                                 Image(systemName: "plus.circle")
                                     .foregroundStyle(.secondary)
                             }
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
+                            .padding(.vertical, 8)
                         }
                         .buttonStyle(.plain)
                         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
@@ -273,6 +277,7 @@ struct MetadataEditorSheet: View {
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var app
+    @State private var confirmLogout = false
 
     var body: some View {
         @Bindable var settings = app.settings
@@ -294,7 +299,7 @@ struct SettingsView: View {
                                 }
                                 Spacer()
                                 Button("退出登录", role: .destructive) {
-                                    app.logout()
+                                    confirmLogout = true
                                 }
                             }
                         }
@@ -375,5 +380,13 @@ struct SettingsView: View {
             }
         }
         .frame(width: 540, height: 400)
+        .alert("确认退出登录？", isPresented: $confirmLogout) {
+            Button("取消", role: .cancel) {}
+            Button("退出登录", role: .destructive) {
+                app.logout()
+            }
+        } message: {
+            Text("退出后将清除本地音乐库索引、播放队列与离线下载。")
+        }
     }
 }

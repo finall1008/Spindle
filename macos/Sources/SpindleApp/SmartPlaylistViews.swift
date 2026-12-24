@@ -57,6 +57,17 @@ struct SmartPlaylistDetailView: View {
                                 .fixedSize()
 
                                 Button {
+                                    app.cache.download(tracks: tracks)
+                                    app.library.toast("已开始离线下载「\(sp.name)」（\(tracks.count) 首）")
+                                } label: {
+                                    Image(systemName: "arrow.down.circle")
+                                }
+                                .buttonStyle(.glass)
+                                .fixedSize()
+                                .help("离线下载全部")
+                                .disabled(tracks.isEmpty)
+
+                                Button {
                                     savingToEmby = true
                                     Task {
                                         do {
