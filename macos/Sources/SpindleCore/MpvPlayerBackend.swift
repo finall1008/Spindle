@@ -37,8 +37,8 @@ public enum MpvEvent: Sendable {
     case idleActive(Bool)
     case fileStarted(entryId: Int64)
     case fileLoaded
-    case gaplessTransition(fromEntryId: Int64, toEntryId: Int64)
-    case trackEnded(entryId: Int64, reason: MpvEndReason)
+    case gaplessTransition(fromEntryId: Int64, toEntryId: Int64, fromToken: UInt64, toToken: UInt64)
+    case trackEnded(entryId: Int64, token: UInt64, reason: MpvEndReason)
 }
 
 /// 封装 libmpv 音频播放后端：
@@ -89,6 +89,9 @@ public final class MpvPlayerBackend: @unchecked Sendable {
     // 播放列表条目追踪（用于识别自然无缝切换 vs 手动切歌 vs 队列结束）
     private var activeEntryId: Int64 = 0
     private var preloadedNextEntryId: Int64 = 0
+    private var activeToken: UInt64 = 0
+    private var preloadedNextToken: UInt64 = 0
+    private var entryTokens: [Int64: UInt64] = [:]
     private var pendingSeekSeconds: Double?
     private var pendingAutoPlay: Bool = true
     private var lastEventHandler: (@Sendable (MpvEvent) -> Void)?
@@ -217,7 +220,7 @@ public final class MpvPlayerBackend: @unchecked Sendable {
 
     // MARK: - Playback Commands
 
-    public func load(url: URL, startPositionMs: Int64 = 0, autoPlay: Bool = true) {
+    public func load(url: URL, startPositionMs: Int64 = 0, autoPlay: Bool = true, token: UInt64 = 0) {
         let target = url.isFileURL ? url.path : url.absoluteString
         let seekSec: Double? = startPositionMs > 0 ? Double(startPositionMs) / 1000.0 : nil
 
@@ -225,6 +228,8 @@ public final class MpvPlayerBackend: @unchecked Sendable {
             guard let self, let h = self.activeHandle() else { return }
             self.stateLock.withLock {
                 self.preloadedNextEntryId = 0
+                self.preloadedNextToken = 0
+                self.activeToken = token
                 self.pendingSeekSeconds = seekSec
                 self.pendingAutoPlay = autoPlay
             }
@@ -237,20 +242,24 @@ public final class MpvPlayerBackend: @unchecked Sendable {
             if let entryId = Self.getInt64(h, "playlist/0/id"), entryId > 0 {
                 self.stateLock.withLock {
                     self.activeEntryId = entryId
+                    self.entryTokens = [entryId: token]
                 }
             }
         }
     }
 
     /// 预挂下一首曲目到 mpv 内部播放列表尾部以支持无缝播放；传 nil 表示清空预挂。
-    public func setNextTrack(url: URL?) {
+    public func setNextTrack(url: URL?, token: UInt64 = 0) {
         let target = url.map { $0.isFileURL ? $0.path : $0.absoluteString }
         commandQueue.async { [weak self] in
             guard let self, let h = self.activeHandle() else { return }
             self.removeUpcomingPlaylistEntries(on: h)
 
             guard let target else {
-                self.stateLock.withLock { self.preloadedNextEntryId = 0 }
+                self.stateLock.withLock {
+                    self.preloadedNextEntryId = 0
+                    self.preloadedNextToken = 0
+                }
                 return
             }
 
@@ -261,10 +270,13 @@ public final class MpvPlayerBackend: @unchecked Sendable {
                let entryId = Self.getInt64(h, "playlist/\(count - 1)/id") {
                 self.stateLock.withLock {
                     self.preloadedNextEntryId = entryId
+                    self.preloadedNextToken = token
+                    self.entryTokens[entryId] = token
                 }
             } else {
                 self.stateLock.withLock {
                     self.preloadedNextEntryId = 0
+                    self.preloadedNextToken = 0
                 }
             }
         }
@@ -290,6 +302,9 @@ public final class MpvPlayerBackend: @unchecked Sendable {
             self.stateLock.withLock {
                 self.activeEntryId = 0
                 self.preloadedNextEntryId = 0
+                self.activeToken = 0
+                self.preloadedNextToken = 0
+                self.entryTokens.removeAll()
                 self.pendingSeekSeconds = nil
             }
             _ = Self.runCommand(h, ["stop"])
@@ -331,6 +346,15 @@ public final class MpvPlayerBackend: @unchecked Sendable {
     public func applyEqualizer(_ config: EqualizerConfig) -> Int32 {
         let filter = mpvAudioFilterString(for: config, includeLimiter: Self.supportsLavfiLimiter)
         return setPropertyStringSync("af", filter)
+    }
+
+    /// 异步在 commandQueue 下发均衡器滤镜链，避免拖拽调节时在主线程阻塞等待 libmpv。
+    public func applyEqualizerAsync(_ config: EqualizerConfig) {
+        let filter = mpvAudioFilterString(for: config, includeLimiter: Self.supportsLavfiLimiter)
+        commandQueue.async { [weak self] in
+            guard let self, let h = self.activeHandle() else { return }
+            _ = Self.setString(h, "af", filter)
+        }
     }
 
     public func applyReplayGain(mode: ReplayGainMode, preampDb: Double = 4.0, fallbackDb: Int = 0, clip: Bool = false) {
@@ -450,15 +474,23 @@ public final class MpvPlayerBackend: @unchecked Sendable {
             let startInfo = dataPtr.assumingMemoryBound(to: mpv_event_start_file.self).pointee
             let entryId = startInfo.playlist_entry_id
 
-            let transition: (from: Int64, to: Int64)? = stateLock.withLock {
+            let transition: (from: Int64, to: Int64, fromToken: UInt64, toToken: UInt64)? = stateLock.withLock {
                 if preloadedNextEntryId > 0 && entryId == preloadedNextEntryId {
                     let prev = activeEntryId
+                    let fromTok = activeToken
+                    let toTok = preloadedNextToken
                     activeEntryId = entryId
+                    activeToken = toTok
                     preloadedNextEntryId = 0
-                    return (prev, entryId)
+                    preloadedNextToken = 0
+                    entryTokens[entryId] = toTok
+                    return (prev, entryId, fromTok, toTok)
                 }
                 if activeEntryId == 0 {
                     activeEntryId = entryId
+                }
+                if entryTokens[entryId] == nil && activeToken != 0 {
+                    entryTokens[entryId] = activeToken
                 }
                 return nil
             }
@@ -466,7 +498,12 @@ public final class MpvPlayerBackend: @unchecked Sendable {
             if let transition {
                 // 清理已播完的旧条目，防止 mpv 内部播放列表不断增长
                 prunePlayedEntriesAsync()
-                emit(.gaplessTransition(fromEntryId: transition.from, toEntryId: transition.to))
+                emit(.gaplessTransition(
+                    fromEntryId: transition.from,
+                    toEntryId: transition.to,
+                    fromToken: transition.fromToken,
+                    toToken: transition.toToken
+                ))
             } else {
                 emit(.fileStarted(entryId: entryId))
             }
@@ -493,18 +530,20 @@ public final class MpvPlayerBackend: @unchecked Sendable {
             let reason = Self.mapEndReason(endInfo.reason, error: endInfo.error)
             let entryId = endInfo.playlist_entry_id
 
-            let shouldEmitEnd: Bool = stateLock.withLock {
+            let (shouldEmitEnd, endedToken): (Bool, UInt64) = stateLock.withLock {
                 // 若存在预挂的下一首且本次是自然 EOF，则等待紧随其后的 START_FILE 触发 gaplessTransition
                 if reason == .eof && entryId == activeEntryId && preloadedNextEntryId > 0 {
-                    return false
+                    return (false, 0)
                 }
+                let tok = entryTokens.removeValue(forKey: entryId) ?? (entryId == activeEntryId ? activeToken : 0)
                 if entryId == preloadedNextEntryId && preloadedNextEntryId > 0 {
                     preloadedNextEntryId = 0
+                    preloadedNextToken = 0
                 }
-                return true
+                return (true, tok)
             }
             if shouldEmitEnd {
-                emit(.trackEnded(entryId: entryId, reason: reason))
+                emit(.trackEnded(entryId: entryId, token: endedToken, reason: reason))
             }
 
         default:

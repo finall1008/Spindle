@@ -360,9 +360,9 @@ struct AudioAndEqualizerTests {
             switch event {
             case .fileLoaded:
                 loaded.setTrue()
-            case .trackEnded(_, .eof):
+            case .trackEnded(_, _, .eof):
                 eofReached.setTrue()
-            case .trackEnded(_, .error):
+            case .trackEnded(_, _, .error):
                 hadError.setTrue()
             default:
                 break
@@ -400,19 +400,23 @@ struct AudioAndEqualizerTests {
         let hadError = LockedFlag()
         backend.onEvent = { event in
             switch event {
-            case .gaplessTransition:
-                transitioned.setTrue()
-            case .trackEnded(_, .eof):
-                finalEof.setTrue()
-            case .trackEnded(_, .error):
+            case .gaplessTransition(_, _, let fromTok, let toTok):
+                if fromTok == 101 && toTok == 102 {
+                    transitioned.setTrue()
+                }
+            case .trackEnded(_, let tok, .eof):
+                if tok == 102 {
+                    finalEof.setTrue()
+                }
+            case .trackEnded(_, _, .error):
                 hadError.setTrue()
             default:
                 break
             }
         }
 
-        backend.load(url: wavA, startPositionMs: 0, autoPlay: true)
-        backend.setNextTrack(url: wavB)
+        backend.load(url: wavA, startPositionMs: 0, autoPlay: true, token: 101)
+        backend.setNextTrack(url: wavB, token: 102)
 
         for _ in 0..<120 where !finalEof.value && !hadError.value {
             try await Task.sleep(nanoseconds: 25_000_000)

@@ -299,6 +299,7 @@ public final class AudioCacheManager {
         )
 
         cleanupPartFiles(in: downloadsDir)
+        cleanupPartFiles(in: cacheDir)
         restorePersistedIndex()
     }
 
@@ -311,7 +312,7 @@ public final class AudioCacheManager {
         var diskIds = Set<String>()
         var dlSize: Int64 = 0
         if let files = try? fm.contentsOfDirectory(at: downloadsDir, includingPropertiesForKeys: [.fileSizeKey]) {
-            for f in files where !f.lastPathComponent.hasSuffix(".part") {
+            for f in files where !Self.isPartFileName(f.lastPathComponent) {
                 diskIds.insert(f.deletingPathExtension().lastPathComponent)
                 dlSize += Int64((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
             }
@@ -330,7 +331,7 @@ public final class AudioCacheManager {
 
         var cSize: Int64 = 0
         if let files = try? fm.contentsOfDirectory(at: cacheDir, includingPropertiesForKeys: [.fileSizeKey]) {
-            for f in files where !f.lastPathComponent.hasSuffix(".part") {
+            for f in files where !Self.isPartFileName(f.lastPathComponent) {
                 cSize += Int64((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
             }
         }
@@ -657,7 +658,7 @@ public final class AudioCacheManager {
             return nil
         }
         return files.first {
-            !$0.lastPathComponent.hasSuffix(".part") && $0.deletingPathExtension().lastPathComponent == trackId
+            !Self.isPartFileName($0.lastPathComponent) && $0.deletingPathExtension().lastPathComponent == trackId
         }
     }
 
@@ -666,9 +667,16 @@ public final class AudioCacheManager {
         guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
         for f in files {
             let name = f.lastPathComponent
-            let isPart = name.hasSuffix(".part")
+            let isPart = Self.isPartFileName(name)
             if !includeCompleted && !isPart { continue }
-            let stem = isPart ? String(name.dropLast(5)) : name
+            let stem: String
+            if let range = name.range(of: ".part.") {
+                stem = String(name[..<range.lowerBound])
+            } else if name.hasSuffix(".part") {
+                stem = String(name.dropLast(5))
+            } else {
+                stem = name
+            }
             let baseId = (stem as NSString).deletingPathExtension
             if baseId == trackId {
                 try? fm.removeItem(at: f)
@@ -679,9 +687,13 @@ public final class AudioCacheManager {
     private func cleanupPartFiles(in dir: URL) {
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
-        for f in files where f.lastPathComponent.hasSuffix(".part") {
+        for f in files where Self.isPartFileName(f.lastPathComponent) {
             try? fm.removeItem(at: f)
         }
+    }
+
+    public nonisolated static func isPartFileName(_ name: String) -> Bool {
+        name.hasSuffix(".part") || name.contains(".part.")
     }
 
     private func fileExtension(for track: Track) -> String {
@@ -706,7 +718,7 @@ public final class AudioCacheManager {
 
         var entries: [Entry] = []
         var total: Int64 = 0
-        for f in files where !f.lastPathComponent.hasSuffix(".part") {
+        for f in files where !Self.isPartFileName(f.lastPathComponent) {
             let vals = try? f.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
             let sz = Int64(vals?.fileSize ?? 0)
             let dt = vals?.contentModificationDate ?? .distantPast

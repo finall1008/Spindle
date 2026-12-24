@@ -545,35 +545,28 @@ public final class StreamCacheProxy: @unchecked Sendable {
         }
 
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-            if lock.withLock({ aborted }) {
+            let shouldCancel = lock.withLock { () -> Bool in
+                if aborted { return true }
+                pendingChunks += 1
+                if pendingChunks >= 16 && !suspended {
+                    suspended = true
+                    dataTask.suspend()
+                }
+                return false
+            }
+            if shouldCancel {
                 dataTask.cancel()
                 return
             }
 
-            let shouldSuspend = lock.withLock { () -> Bool in
-                pendingChunks += 1
-                if pendingChunks >= 16 && !suspended {
-                    suspended = true
-                    return true
-                }
-                return false
-            }
-            if shouldSuspend {
-                dataTask.suspend()
-            }
-
             writeQueue.async { [self] in
                 defer {
-                    let shouldResume = self.lock.withLock { () -> Bool in
+                    self.lock.withLock {
                         self.pendingChunks = max(0, self.pendingChunks - 1)
                         if self.suspended && self.pendingChunks <= 8 && !self.aborted {
                             self.suspended = false
-                            return true
+                            self.task?.resume()
                         }
-                        return false
-                    }
-                    if shouldResume {
-                        self.task?.resume()
                     }
                 }
 

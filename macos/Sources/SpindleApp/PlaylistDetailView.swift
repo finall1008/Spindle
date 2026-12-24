@@ -31,8 +31,11 @@ struct PlaylistDetailView: View {
         app.library.playlistTrackIds(playlistId: playlistId)
     }
 
-    private var allTracks: [Track] {
-        app.library.tracks(for: trackIds)
+    private var indexedTracks: [(offset: Int, element: Track)] {
+        let map = app.library.snapshot.tracks
+        return trackIds.enumerated().compactMap { offset, id in
+            map[id].map { (offset: offset, element: $0) }
+        }
     }
 
     private var hasPendingWrite: Bool {
@@ -41,14 +44,19 @@ struct PlaylistDetailView: View {
 
     var body: some View {
         if let playlist {
-            let tracks = allTracks
+            let currentTrackIds = trackIds
+            let indexed = indexedTracks
+            let tracks = indexed.map(\.element)
             let q = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
             let isFiltered = !q.isEmpty
-            let visibleTracks: [(offset: Int, element: Track)] = tracks.enumerated().filter { _, t in
-                guard isFiltered else { return true }
-                return t.name.localizedCaseInsensitiveContains(q)
-                    || t.artistText.localizedCaseInsensitiveContains(q)
-                    || t.album.localizedCaseInsensitiveContains(q)
+            let visibleTracks: [(offset: Int, element: Track, playIndex: Int)] = indexed.enumerated().compactMap { playIdx, item in
+                guard !isFiltered
+                    || item.element.name.localizedCaseInsensitiveContains(q)
+                    || item.element.artistText.localizedCaseInsensitiveContains(q)
+                    || item.element.album.localizedCaseInsensitiveContains(q) else {
+                    return nil
+                }
+                return (offset: item.offset, element: item.element, playIndex: playIdx)
             }
 
             let visibleOffsets = Set(visibleTracks.map(\.offset))
@@ -63,46 +71,27 @@ struct PlaylistDetailView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ZStack(alignment: .bottom) {
-                        List(selection: $selectedOffsets) {
-                            ForEach(visibleTracks, id: \.offset) { item in
-                                let isRowSelected = selectedOffsets.contains(item.offset)
-                                HStack(spacing: 8) {
-                                    if isSelecting {
-                                        Button {
-                                            toggleSelection(offset: item.offset)
-                                        } label: {
-                                            Image(systemName: isRowSelected ? "checkmark.circle.fill" : "circle")
-                                                .font(.system(size: 16))
-                                                .foregroundStyle(isRowSelected ? Color.accentColor : .secondary)
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                    TrackRowView(
-                                        track: item.element,
-                                        indexLabel: "\(item.offset + 1)",
-                                        playlistContext: (playlist.id, item.offset)
-                                    ) {
-                                        if isSelecting {
-                                            toggleSelection(offset: item.offset)
-                                        } else {
-                                            app.player.play(tracks: tracks, startIndex: item.offset)
-                                        }
-                                    }
+                        Group {
+                            if isSelecting {
+                                List {
+                                    playlistRows(
+                                        playlist: playlist,
+                                        tracks: tracks,
+                                        visibleTracks: visibleTracks,
+                                        isFiltered: isFiltered,
+                                        canMove: !isFiltered && indexed.count == currentTrackIds.count
+                                    )
                                 }
-                                .tag(item.offset)
-                                .listRowInsets(EdgeInsets(top: 1, leading: 12, bottom: 1, trailing: 12))
-                                .listRowSeparator(.hidden)
-                                .listRowBackground(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(isRowSelected ? Color.accentColor.opacity(0.16) : .clear)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 1)
-                                )
-                            }
-                            .onMove { source, destination in
-                                guard !isFiltered else { return }
-                                selectedOffsets.removeAll()
-                                app.library.movePlaylistItems(playlistId: playlist.id, from: source, to: destination)
+                            } else {
+                                List(selection: $selectedOffsets) {
+                                    playlistRows(
+                                        playlist: playlist,
+                                        tracks: tracks,
+                                        visibleTracks: visibleTracks,
+                                        isFiltered: isFiltered,
+                                        canMove: !isFiltered && indexed.count == currentTrackIds.count
+                                    )
+                                }
                             }
                         }
                         .listStyle(.plain)
@@ -126,6 +115,9 @@ struct PlaylistDetailView: View {
             .onChange(of: playlistId) { _, _ in
                 selectedOffsets.removeAll()
                 isSelecting = false
+            }
+            .onChange(of: currentTrackIds) { _, _ in
+                selectedOffsets.removeAll()
             }
             .alert(
                 pendingSort?.title ?? "排序歌单？",
@@ -313,6 +305,62 @@ struct PlaylistDetailView: View {
             )
             .backgroundExtensionEffect()
         )
+    }
+
+    @ViewBuilder
+    private func playlistRows(
+        playlist: Playlist,
+        tracks: [Track],
+        visibleTracks: [(offset: Int, element: Track, playIndex: Int)],
+        isFiltered: Bool,
+        canMove: Bool
+    ) -> some View {
+        ForEach(visibleTracks, id: \.offset) { item in
+            let isRowSelected = selectedOffsets.contains(item.offset)
+            HStack(spacing: 8) {
+                if isSelecting {
+                    Button {
+                        toggleSelection(offset: item.offset)
+                    } label: {
+                        Image(systemName: isRowSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 16))
+                            .foregroundStyle(isRowSelected ? Color.accentColor : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                TrackRowView(
+                    track: item.element,
+                    indexLabel: "\(item.playIndex + 1)",
+                    playlistContext: (playlist.id, item.offset)
+                ) {
+                    if isSelecting {
+                        toggleSelection(offset: item.offset)
+                    } else {
+                        app.player.play(tracks: tracks, startIndex: item.playIndex)
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if isSelecting {
+                    toggleSelection(offset: item.offset)
+                }
+            }
+            .tag(item.offset)
+            .listRowInsets(EdgeInsets(top: 1, leading: 12, bottom: 1, trailing: 12))
+            .listRowSeparator(.hidden)
+            .listRowBackground(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isRowSelected ? Color.accentColor.opacity(0.16) : .clear)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 1)
+            )
+        }
+        .onMove { source, destination in
+            guard canMove && !isFiltered else { return }
+            selectedOffsets.removeAll()
+            app.library.movePlaylistItems(playlistId: playlist.id, from: source, to: destination)
+        }
     }
 
     private func toggleSelection(offset: Int) {

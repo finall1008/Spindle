@@ -76,6 +76,9 @@ public final class AudioPlayerEngine {
     private var preloadedNextQueueIndex: Int?
     private var preloadedNextTrackId: String?
     private var preloadedNextIsTranscoded = false
+    private var nextPlaybackToken: UInt64 = 0
+    private var activePlaybackToken: UInt64 = 0
+    private var preloadedNextToken: UInt64 = 0
 
     private var playSessionId = UUID().uuidString
     private var currentItemIsTranscoded = false
@@ -132,7 +135,13 @@ public final class AudioPlayerEngine {
         if settings.equalizer != normalized {
             settings.equalizer = normalized
         }
-        _ = backend?.applyEqualizer(normalized)
+        backend?.applyEqualizerAsync(normalized)
+    }
+
+    private func allocatePlaybackToken() -> UInt64 {
+        nextPlaybackToken &+= 1
+        if nextPlaybackToken == 0 { nextPlaybackToken = 1 }
+        return nextPlaybackToken
     }
 
     public func applyReplayGain() {
@@ -191,10 +200,13 @@ public final class AudioPlayerEngine {
             syncPlaybackFlags()
             updateNowPlayingInfo()
 
-        case .gaplessTransition:
-            handleGaplessAdvance()
+        case .gaplessTransition(_, _, let fromToken, let toToken):
+            handleGaplessAdvance(fromToken: fromToken, toToken: toToken)
 
-        case .trackEnded(_, let reason):
+        case .trackEnded(_, let token, let reason):
+            if token != 0 && token != activePlaybackToken {
+                return
+            }
             switch reason {
             case .eof:
                 onTrackEnded()
@@ -234,10 +246,37 @@ public final class AudioPlayerEngine {
         }
     }
 
-    private func handleGaplessAdvance() {
+    private func handleGaplessAdvance(fromToken: UInt64, toToken: UInt64) {
+        // 已发生更新的手动切歌/停播时，丢弃旧曲目的过时无缝切换事件
+        if fromToken != 0 && fromToken != activePlaybackToken {
+            return
+        }
+
         let previousTrack = currentTrack
         if let previousTrack, settings.reportPlayback {
             report("Stopped", track: previousTrack, paused: true)
+        }
+
+        // 若预挂曲目在切换瞬间被清空后续/重排/修改，不能放任 mpv 播旧预挂条目
+        if toToken != 0 && toToken != preloadedNextToken {
+            preloadedNextQueueIndex = nil
+            preloadedNextTrackId = nil
+            preloadedNextIsTranscoded = false
+            preloadedNextToken = 0
+            if let nextIdx = queue.nextIndex(manual: false), queue.trackIds.indices.contains(nextIdx) {
+                queue.currentIndex = nextIdx
+                loadCurrentTrack(autoPlay: true, startPositionMs: 0)
+            } else {
+                activePlaybackToken = 0
+                hasLoadedMedia = false
+                mpvPaused = true
+                isPlaying = false
+                isBuffering = false
+                backend?.stop()
+                updateNowPlayingInfo()
+            }
+            persistState()
+            return
         }
 
         let targetIndex: Int?
@@ -254,14 +293,23 @@ public final class AudioPlayerEngine {
         preloadedNextQueueIndex = nil
         preloadedNextTrackId = nil
         preloadedNextIsTranscoded = false
+        preloadedNextToken = 0
 
         guard let nextIdx = targetIndex else {
+            activePlaybackToken = 0
+            hasLoadedMedia = false
+            mpvPaused = true
             isPlaying = false
+            isBuffering = false
+            backend?.stop()
             updateNowPlayingInfo()
             persistState()
             return
         }
 
+        if toToken != 0 {
+            activePlaybackToken = toToken
+        }
         queue.currentIndex = nextIdx
         currentItemIsTranscoded = nextWasTranscoded
         playSessionId = UUID().uuidString
@@ -420,13 +468,16 @@ public final class AudioPlayerEngine {
            let directURL = resolveDirectStreamURL(for: track) {
             currentItemIsTranscoded = false
             let wasPlaying = isPlaying
+            let token = allocatePlaybackToken()
+            activePlaybackToken = token
             positionMs = clamped
             lastPositionPublishTime = ProcessInfo.processInfo.systemUptime
             refreshActiveLyricLine(atMs: clamped)
-            backend?.load(url: directURL, startPositionMs: clamped, autoPlay: wasPlaying)
+            backend?.load(url: directURL, startPositionMs: clamped, autoPlay: wasPlaying, token: token)
             preloadedNextQueueIndex = nil
             preloadedNextTrackId = nil
             preloadedNextIsTranscoded = false
+            preloadedNextToken = 0
             syncPreloadedNextTrack()
             updateNowPlayingInfo()
             return
@@ -526,6 +577,7 @@ public final class AudioPlayerEngine {
         preloadedNextQueueIndex = nil
         preloadedNextTrackId = nil
         preloadedNextIsTranscoded = false
+        preloadedNextToken = 0
         backend?.clearNextTrack()
         syncPreloadedNextTrack()
         persistState()
@@ -535,6 +587,8 @@ public final class AudioPlayerEngine {
         if let track = currentTrack, settings.reportPlayback {
             report("Stopped", track: track, paused: true)
         }
+        activePlaybackToken = 0
+        preloadedNextToken = 0
         backend?.stop()
         queue.clear()
         hasLoadedMedia = false
@@ -605,12 +659,13 @@ public final class AudioPlayerEngine {
         return upstream
     }
 
-    private func resolvePlaybackSource(for track: Track) -> (url: URL, isTranscoded: Bool)? {
+    private func resolvePlaybackSource(for track: Track, preferSeekable: Bool = false) -> (url: URL, isTranscoded: Bool)? {
         if let localURL = cache.localFileURL(for: track) {
             return (localURL, false)
         }
-        // 开启转码档位时不走后台偷拉原始流，避免双倍流量
-        if let maxBitrate = settings.streamQuality.bitrate {
+        // 非零起点续播（如重启恢复进度）需要可精确 Seek 的原始直连流，避免转码流 seek 失败
+        if !preferSeekable, let maxBitrate = settings.streamQuality.bitrate {
+            // 开启转码档位时不走后台偷拉原始流，避免双倍流量
             guard let url = client.streamURL(trackId: track.id, maxBitrate: maxBitrate) else { return nil }
             return (url, true)
         }
@@ -620,6 +675,8 @@ public final class AudioPlayerEngine {
 
     private func loadCurrentTrack(autoPlay: Bool, startPositionMs: Int64) {
         guard let track = currentTrack else {
+            activePlaybackToken = 0
+            preloadedNextToken = 0
             backend?.stop()
             hasLoadedMedia = false
             mpvPaused = true
@@ -627,8 +684,10 @@ public final class AudioPlayerEngine {
             return
         }
 
-        guard let source = resolvePlaybackSource(for: track) else { return }
+        guard let source = resolvePlaybackSource(for: track, preferSeekable: startPositionMs > 0) else { return }
 
+        let token = allocatePlaybackToken()
+        activePlaybackToken = token
         currentItemIsTranscoded = source.isTranscoded
         playSessionId = UUID().uuidString
         lastReportedSec = -1
@@ -643,11 +702,12 @@ public final class AudioPlayerEngine {
 
         backend?.setVolume(volume)
         backend?.setSpeed(playbackRate)
-        backend?.load(url: source.url, startPositionMs: startPositionMs, autoPlay: autoPlay)
+        backend?.load(url: source.url, startPositionMs: startPositionMs, autoPlay: autoPlay, token: token)
 
         preloadedNextQueueIndex = nil
         preloadedNextTrackId = nil
         preloadedNextIsTranscoded = false
+        preloadedNextToken = 0
 
         if autoPlay && settings.reportPlayback {
             report("Start", track: track, paused: false, positionOverrideMs: startPositionMs)
@@ -664,6 +724,7 @@ public final class AudioPlayerEngine {
             preloadedNextQueueIndex = nil
             preloadedNextTrackId = nil
             preloadedNextIsTranscoded = false
+            preloadedNextToken = 0
             backend?.clearNextTrack()
             return
         }
@@ -672,12 +733,13 @@ public final class AudioPlayerEngine {
             preloadedNextQueueIndex = nil
             preloadedNextTrackId = nil
             preloadedNextIsTranscoded = false
+            preloadedNextToken = 0
             backend?.clearNextTrack()
             return
         }
         let nextId = queue.trackIds[nextIdx]
         // 避免在曲目与目标未变化时重复移除再追加
-        if preloadedNextQueueIndex == nextIdx && preloadedNextTrackId == nextId {
+        if preloadedNextQueueIndex == nextIdx && preloadedNextTrackId == nextId && preloadedNextToken != 0 {
             return
         }
         guard let nextTrack = library.snapshot.tracks[nextId],
@@ -685,14 +747,17 @@ public final class AudioPlayerEngine {
             preloadedNextQueueIndex = nil
             preloadedNextTrackId = nil
             preloadedNextIsTranscoded = false
+            preloadedNextToken = 0
             backend?.clearNextTrack()
             return
         }
 
+        let token = allocatePlaybackToken()
         preloadedNextQueueIndex = nextIdx
         preloadedNextTrackId = nextId
         preloadedNextIsTranscoded = source.isTranscoded
-        backend?.setNextTrack(url: source.url)
+        preloadedNextToken = token
+        backend?.setNextTrack(url: source.url, token: token)
     }
 
     private func loadLyrics(for track: Track) {
