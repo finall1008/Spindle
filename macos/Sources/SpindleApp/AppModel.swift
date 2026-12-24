@@ -178,11 +178,13 @@ public final class AppModel {
     }
 
     public func toggleInspector(_ tab: InspectorTab) {
-        if inspectorVisible && inspectorTab == tab {
-            inspectorVisible = false
-        } else {
-            inspectorTab = tab
-            inspectorVisible = true
+        withAnimation(.snappy(duration: 0.22)) {
+            if inspectorVisible && inspectorTab == tab {
+                inspectorVisible = false
+            } else {
+                inspectorTab = tab
+                inspectorVisible = true
+            }
         }
     }
 

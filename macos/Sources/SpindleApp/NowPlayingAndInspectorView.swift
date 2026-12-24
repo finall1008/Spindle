@@ -152,27 +152,27 @@ struct BottomPlayerBar: View {
                         .buttonStyle(.plain)
                     }
 
-                    HStack(spacing: compact ? 4 : 6) {
+                    HStack(spacing: compact ? 5 : 6) {
                         Text(Formatters.duration(Int64(shownPos)))
                             .font(.system(size: 10).monospacedDigit())
                             .foregroundStyle(.secondary)
                             .frame(width: compact ? 30 : 34, alignment: .trailing)
 
-                        Slider(
-                            value: Binding(
-                                get: { min(shownPos, duration) },
-                                set: { scrubPositionMs = $0 }
-                            ),
-                            in: 0...duration,
-                            onEditingChanged: { editing in
-                                isScrubbing = editing
-                                if !editing {
-                                    app.player.seek(toMs: Int64(scrubPositionMs))
-                                }
+                        ScrubProgressBar(
+                            value: min(shownPos, duration),
+                            total: duration,
+                            disabled: track == nil,
+                            onScrubChange: { newVal in
+                                isScrubbing = true
+                                scrubPositionMs = newVal
+                            },
+                            onScrubEnd: { finalVal in
+                                isScrubbing = false
+                                scrubPositionMs = finalVal
+                                app.player.seek(toMs: Int64(finalVal))
                             }
                         )
-                        .controlSize(.mini)
-                        .disabled(track == nil)
+                        .frame(minWidth: compact ? 64 : 110, maxWidth: .infinity)
 
                         Text(Formatters.duration(app.player.durationMs))
                             .font(.system(size: 10).monospacedDigit())
@@ -183,10 +183,11 @@ struct BottomPlayerBar: View {
                 .padding(.horizontal, compact ? 10 : 14)
                 .padding(.vertical, compact ? 5 : 6)
                 .frame(
-                    minWidth: compact ? 156 : 210,
-                    idealWidth: compact ? 220 : 320,
-                    maxWidth: compact ? 290 : 420
+                    minWidth: compact ? 160 : 220,
+                    idealWidth: compact ? 230 : 320,
+                    maxWidth: compact ? 300 : 420
                 )
+                .layoutPriority(1)
                 .glassEffect(.regular, in: .capsule)
                 .glassEffectID("transport", in: glassNS)
 
@@ -280,6 +281,71 @@ struct BottomPlayerBar: View {
         if app.player.volume < 0.33 { return "speaker.wave.1.fill" }
         if app.player.volume < 0.66 { return "speaker.wave.2.fill" }
         return "speaker.wave.3.fill"
+    }
+}
+
+private struct ScrubProgressBar: View {
+    let value: Double
+    let total: Double
+    let disabled: Bool
+    let onScrubChange: (Double) -> Void
+    let onScrubEnd: (Double) -> Void
+
+    @State private var hovered = false
+    @State private var dragging = false
+
+    private var fraction: CGFloat {
+        guard total > 0 else { return 0 }
+        return CGFloat(min(max(value / total, 0), 1))
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = max(geo.size.width, 1)
+            let active = (hovered || dragging) && !disabled
+            let trackHeight: CGFloat = active ? 5 : 3.5
+            let knobSize: CGFloat = active ? 10 : 0
+            let fillWidth = width * fraction
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.14))
+                    .frame(height: trackHeight)
+
+                Capsule()
+                    .fill(disabled ? Color.secondary.opacity(0.3) : Color.accentColor)
+                    .frame(width: max(0, fillWidth), height: trackHeight)
+
+                if knobSize > 0 {
+                    Circle()
+                        .fill(Color.white)
+                        .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                        .overlay(Circle().stroke(Color.accentColor.opacity(0.6), lineWidth: 0.75))
+                        .frame(width: knobSize, height: knobSize)
+                        .offset(x: min(max(0, fillWidth - knobSize / 2), max(0, width - knobSize)))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            .contentShape(Rectangle())
+            .onHover { hovered = $0 }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { gesture in
+                        guard !disabled else { return }
+                        dragging = true
+                        let ratio = min(max(gesture.location.x / width, 0), 1)
+                        onScrubChange(Double(ratio) * total)
+                    }
+                    .onEnded { gesture in
+                        guard !disabled else { return }
+                        dragging = false
+                        let ratio = min(max(gesture.location.x / width, 0), 1)
+                        onScrubEnd(Double(ratio) * total)
+                    }
+            )
+            .animation(.easeOut(duration: 0.14), value: active)
+        }
+        .frame(height: 14)
     }
 }
 

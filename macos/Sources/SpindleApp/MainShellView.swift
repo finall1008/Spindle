@@ -13,33 +13,42 @@ struct MainShellView: View {
                 sidebar
                     .navigationSplitViewColumnWidth(min: 196, ideal: 224, max: 280)
             } detail: {
-                NavigationStack(path: $bindApp.navigationPath) {
-                    Group {
-                        if !app.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            SearchResultsView(query: app.searchText)
-                        } else {
-                            detailContent
+                HStack(spacing: 0) {
+                    NavigationStack(path: $bindApp.navigationPath) {
+                        Group {
+                            if !app.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                SearchResultsView(query: app.searchText)
+                            } else {
+                                detailContent
+                            }
+                        }
+                        .frame(minWidth: 440, maxWidth: .infinity, maxHeight: .infinity)
+                        .navigationDestination(for: DetailRoute.self) { route in
+                            switch route {
+                            case .album(let id): AlbumDetailView(albumId: id)
+                            case .artist(let id): ArtistDetailView(artistId: id)
+                            case .genre(let name): GenreDetailView(genre: name)
+                            }
                         }
                     }
-                    .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
-                    .navigationDestination(for: DetailRoute.self) { route in
-                        switch route {
-                        case .album(let id): AlbumDetailView(albumId: id)
-                        case .artist(let id): ArtistDetailView(artistId: id)
-                        case .genre(let name): GenreDetailView(genre: name)
-                        }
+                    .scrollEdgeEffectStyle(.soft, for: .all)
+                    .safeAreaBar(edge: .bottom) {
+                        BottomPlayerBar()
+                    }
+                    .frame(minWidth: 440, maxWidth: .infinity, maxHeight: .infinity)
+
+                    if app.inspectorVisible {
+                        Divider()
+                        InspectorPanelView()
+                            .frame(width: 280)
+                            .frame(maxHeight: .infinity)
+                            .background(.background)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                 }
-                .scrollEdgeEffectStyle(.soft, for: .all)
-                .safeAreaBar(edge: .bottom) {
-                    BottomPlayerBar()
-                }
+                .clipped()
             }
             .searchable(text: $bindApp.searchText, placement: .toolbar, prompt: "搜索歌曲、专辑、艺术家或歌单")
-            .inspector(isPresented: $bindApp.inspectorVisible) {
-                InspectorPanelView()
-                    .inspectorColumnWidth(min: 250, ideal: 290, max: 350)
-            }
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button {
