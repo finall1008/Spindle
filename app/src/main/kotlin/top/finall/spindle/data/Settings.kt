@@ -73,6 +73,13 @@ class Settings(context: Context) {
         private set
     fun updateReport(v: Boolean) { reportPlayback = v; prefs.edit().putBoolean("report", v).apply() }
 
+    var notificationLyrics by mutableStateOf(prefs.getBoolean("notification_lyrics", false))
+        private set
+    fun updateNotificationLyrics(v: Boolean) {
+        notificationLyrics = v
+        prefs.edit().putBoolean("notification_lyrics", v).apply()
+    }
+
     var gapless by mutableStateOf(prefs.getBoolean("gapless", true))
         private set
     fun updateGapless(v: Boolean) { gapless = v; prefs.edit().putBoolean("gapless", v).apply() }

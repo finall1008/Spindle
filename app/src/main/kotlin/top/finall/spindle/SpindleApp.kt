@@ -52,6 +52,12 @@ class AppGraph private constructor(val context: Context) {
         player.refreshEqualizer()
     }
 
+    /** 保存通知显示歌词开关并通知正在运行的播放服务立即生效。 */
+    fun setNotificationLyrics(enabled: Boolean) {
+        settings.updateNotificationLyrics(enabled)
+        player.refreshNotificationLyrics()
+    }
+
     fun onLoggedIn(session: ServerSession) {
         settings.saveSession(session)
         client.session = session
@@ -80,7 +86,7 @@ class AppGraph private constructor(val context: Context) {
 }
 
 object BuildInfo {
-    const val VERSION = "0.3.10"
+    const val VERSION = "0.3.11"
 }
 
 class SpindleApp : Application(), SingletonImageLoader.Factory, Configuration.Provider {

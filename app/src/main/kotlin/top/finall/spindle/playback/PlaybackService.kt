@@ -9,6 +9,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
@@ -121,6 +122,10 @@ class PlaybackService : MediaLibraryService() {
     private var restoreJob: Job? = null
     private var saveJob: Job? = null
     private var progressJob: Job? = null
+    private var lyricLoadJob: Job? = null
+    private var lyricTickJob: Job? = null
+    private var lyricTrackId: String? = null
+    private var lyricCues: List<LyricCue> = emptyList()
     private var reporting: Reporting? = null
 
     private data class Reporting(val trackId: String, val playSessionId: String)
@@ -170,13 +175,23 @@ class PlaybackService : MediaLibraryService() {
         })
 
         exo.addListener(object : Player.Listener {
-            override fun onTimelineChanged(timeline: Timeline, reason: Int) = scheduleSave()
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                scheduleSave()
+                if (exo.currentMediaItem == null) syncNotificationLyrics()
+            }
             override fun onTracksChanged(tracks: Tracks) = applyReplayGain(tracks)
             override fun onAudioSessionIdChanged(audioSessionId: Int) = openEffectSession(audioSessionId)
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = scheduleSave()
             override fun onRepeatModeChanged(repeatMode: Int) = scheduleSave()
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) = scheduleLyricTick()
+            override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) = scheduleLyricTick()
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 scheduleSave()
+                syncNotificationLyrics()
                 val prev = reporting
                 if (prev != null) {
                     val completed = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
@@ -188,7 +203,13 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) sessionGain.refresh()
+                if (isPlaying) {
+                    sessionGain.refresh()
+                    syncNotificationLyrics()
+                } else {
+                    lyricTickJob?.cancel()
+                    lyricTickJob = null
+                }
                 scheduleSave()
                 val item = exo.currentMediaItem ?: return
                 if (isPlaying && reporting?.trackId != MediaItems.trackIdOf(item.mediaId)) startReporting(item)
@@ -207,6 +228,73 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private var lastPosition = 0L
+
+    private fun clearNotificationLyrics() {
+        lyricLoadJob?.cancel()
+        lyricLoadJob = null
+        lyricTickJob?.cancel()
+        lyricTickJob = null
+        lyricTrackId = null
+        lyricCues = emptyList()
+        player.setLyricTitle(null)
+    }
+
+    /** 同步当前曲目的通知歌词状态：关闭或无歌词时回退原曲目标题，开启时按时间戳精准调度。 */
+    private fun syncNotificationLyrics(forceReload: Boolean = false) {
+        if (!graph.settings.notificationLyrics) {
+            clearNotificationLyrics()
+            return
+        }
+        val mediaItem = exo.currentMediaItem
+        if (mediaItem == null) {
+            clearNotificationLyrics()
+            return
+        }
+        val trackId = MediaItems.trackIdOf(mediaItem.mediaId)
+        if (trackId != lyricTrackId || forceReload) {
+            lyricLoadJob?.cancel()
+            lyricLoadJob = null
+            lyricTickJob?.cancel()
+            lyricTickJob = null
+            lyricTrackId = trackId
+            lyricCues = emptyList()
+            player.setLyricTitle(null)
+            val track = graph.library.snapshot.value.tracks[trackId]
+            if (track == null || track.lyricsStreamIndex == null) return
+            lyricLoadJob = scope.launch {
+                val lines = graph.library.lyrics(track)
+                if (!graph.settings.notificationLyrics) return@launch
+                val cur = exo.currentMediaItem ?: return@launch
+                if (MediaItems.trackIdOf(cur.mediaId) != trackId) return@launch
+                lyricCues = lines?.let(NotificationLyrics::buildCues).orEmpty()
+                if (lyricCues.isNotEmpty()) scheduleLyricTick()
+            }
+        } else if (lyricCues.isNotEmpty()) {
+            scheduleLyricTick()
+        }
+    }
+
+    private fun scheduleLyricTick() {
+        lyricTickJob?.cancel()
+        lyricTickJob = null
+        if (!graph.settings.notificationLyrics || lyricCues.isEmpty()) {
+            player.setLyricTitle(null)
+            return
+        }
+        val initial = NotificationLyrics.evaluate(lyricCues, exo.currentPosition, exo.playbackParameters.speed)
+        player.setLyricTitle(initial.text)
+        if (!exo.isPlaying || initial.nextDelayMs == null) return
+        lyricTickJob = scope.launch {
+            var nextDelay: Long? = initial.nextDelayMs
+            while (isActive && nextDelay != null) {
+                delay(nextDelay)
+                if (!graph.settings.notificationLyrics || !exo.isPlaying || lyricCues.isEmpty()) break
+                val step = NotificationLyrics.evaluate(lyricCues, exo.currentPosition, exo.playbackParameters.speed)
+                player.setLyricTitle(step.text)
+                nextDelay = step.nextDelayMs
+            }
+        }
+    }
 
     private fun startReporting(item: MediaItem) {
         val r = Reporting(MediaItems.trackIdOf(item.mediaId), UUID.randomUUID().toString().replace("-", ""))
@@ -249,6 +337,8 @@ class PlaybackService : MediaLibraryService() {
             putExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME, packageName)
         })
         restoreJob?.cancel()
+        lyricLoadJob?.cancel()
+        lyricTickJob?.cancel()
         saveNow(sync = true)
         reporting?.let { report("Stopped", it, exo.currentPosition) }
         progressJob?.cancel()
@@ -443,6 +533,7 @@ class PlaybackService : MediaLibraryService() {
                 .add(SessionCommand(CMD_CLEAR, android.os.Bundle.EMPTY))
                 .add(SessionCommand(CMD_SEEK, android.os.Bundle.EMPTY))
                 .add(SessionCommand(CMD_EQUALIZER, android.os.Bundle.EMPTY))
+                .add(SessionCommand(CMD_NOTIFICATION_LYRICS, android.os.Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(cmds)
@@ -460,6 +551,7 @@ class PlaybackService : MediaLibraryService() {
                     queueReady = true
                     player.stop()
                     player.clearMediaItems()
+                    clearNotificationLyrics()
                     saveNow(sync = true, allowEmpty = true)
                 }
                 // 转码流被 Media3 标成「不可跳转」，控制端的 seekTo 会在本地被丢弃，所以走自定义命令
@@ -468,6 +560,7 @@ class PlaybackService : MediaLibraryService() {
                     sessionGain.update(graph.settings.equalizer)
                     applyReplayGain(exo.currentTracks)
                 }
+                CMD_NOTIFICATION_LYRICS -> syncNotificationLyrics(forceReload = true)
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
@@ -509,6 +602,7 @@ class PlaybackService : MediaLibraryService() {
         const val CMD_CLEAR = "spindle.clear"
         const val CMD_SEEK = "spindle.seek"
         const val CMD_EQUALIZER = "spindle.equalizer"
+        const val CMD_NOTIFICATION_LYRICS = "spindle.notification_lyrics"
         private const val REPLAYGAIN_TARGET_OFFSET_DB = 4f
 
         /** 当前音频会话（同进程内给均衡器入口用）。 */

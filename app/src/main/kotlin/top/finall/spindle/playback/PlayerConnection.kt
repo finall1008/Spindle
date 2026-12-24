@@ -82,6 +82,7 @@ class PlayerConnection(private val context: Context) {
             controller = c
             c.addListener(object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) {
+                    if (events.size() == 1 && events.contains(Player.EVENT_MEDIA_METADATA_CHANGED)) return
                     if (events.contains(Player.EVENT_POSITION_DISCONTINUITY)) seekGeneration++
                     refresh()
                 }
@@ -182,6 +183,11 @@ class PlayerConnection(private val context: Context) {
     /** 均衡器配置已更新到 settings 后，让播放服务同步一份快照。 */
     fun refreshEqualizer() = withController {
         it.sendCustomCommand(SessionCommand(PlaybackService.CMD_EQUALIZER, Bundle.EMPTY), Bundle.EMPTY)
+    }
+
+    /** 通知歌词开关变化后，让播放服务立即刷新通知标题。 */
+    fun refreshNotificationLyrics() = withController {
+        it.sendCustomCommand(SessionCommand(PlaybackService.CMD_NOTIFICATION_LYRICS, Bundle.EMPTY), Bundle.EMPTY)
     }
 
     fun stopAndClear() = withController { it.sendCustomCommand(SessionCommand(PlaybackService.CMD_CLEAR, Bundle.EMPTY), Bundle.EMPTY) }

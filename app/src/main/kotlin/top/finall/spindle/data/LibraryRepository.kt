@@ -69,6 +69,9 @@ class LibraryRepository(
     private val pendingFile = File(dir, "pending.json")
     private val syncMutex = Mutex()
     private val writeMutex = Mutex()
+    private val lyricsCache = object : LinkedHashMap<String, List<LyricLine>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<LyricLine>>?) = size > 32
+    }
 
     private val _snapshot = MutableStateFlow(LibrarySnapshot())
     val snapshot: StateFlow<LibrarySnapshot> = _snapshot.asStateFlow()
@@ -110,6 +113,7 @@ class LibraryRepository(
     suspend fun clear() = withContext(Dispatchers.IO) {
         _snapshot.value = LibrarySnapshot()
         _pending.value = PendingOps()
+        synchronized(lyricsCache) { lyricsCache.clear() }
         libraryFile.delete(); pendingFile.delete()
     }
 
@@ -391,7 +395,14 @@ class LibraryRepository(
         }
     }
 
-    suspend fun lyrics(track: Track): List<LyricLine>? = runCatching { client.fetchLyrics(track) }.getOrNull()
+    suspend fun lyrics(track: Track): List<LyricLine>? {
+        val streamIdx = track.lyricsStreamIndex ?: return null
+        val key = "${track.id}:$streamIdx"
+        synchronized(lyricsCache) { lyricsCache[key] }?.let { return it }
+        val loaded = runCatching { client.fetchLyrics(track) }.getOrNull() ?: return null
+        synchronized(lyricsCache) { lyricsCache[key] = loaded }
+        return loaded
+    }
 
     suspend fun instantMix(itemId: String): List<String> = client.instantMix(itemId)
 

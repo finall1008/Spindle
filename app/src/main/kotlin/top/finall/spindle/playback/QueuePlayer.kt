@@ -1,11 +1,24 @@
 package top.finall.spindle.playback
 
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.DeviceInfo
+import androidx.media3.common.FlagSet
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Metadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import top.finall.spindle.data.PlaylistReconcile
+import java.util.IdentityHashMap
 
 /**
  * 「真随机」队列：开随机时把队列本身打乱（当前曲目移到最前），关随机时恢复原顺序。
@@ -173,4 +186,89 @@ class QueuePlayer(
 
     override fun isCommandAvailable(command: Int): Boolean =
         if (command == Player.COMMAND_SET_SHUFFLE_MODE) true else super.isCommandAvailable(command)
+
+    /** 通知栏歌词覆写文本；为 null 时恢复底层曲目的原始标题。 */
+    private var lyricTitleOverride: String? = null
+    private val metadataListeners = LinkedHashSet<Player.Listener>()
+    private val wrappedListeners = IdentityHashMap<Player.Listener, Player.Listener>()
+
+    override fun addListener(listener: Player.Listener) {
+        if (wrappedListeners.containsKey(listener)) return
+        val proxy = LyricForwardingListener(listener)
+        metadataListeners.add(listener)
+        wrappedListeners[listener] = proxy
+        super.addListener(proxy)
+    }
+
+    override fun removeListener(listener: Player.Listener) {
+        metadataListeners.remove(listener)
+        val proxy = wrappedListeners.remove(listener) ?: listener
+        super.removeListener(proxy)
+    }
+
+    override fun getMediaMetadata(): MediaMetadata = applyLyricOverride(super.getMediaMetadata())
+
+    fun setLyricTitle(lyric: String?) {
+        val normalized = lyric?.trim()?.takeIf { it.isNotEmpty() }
+        if (normalized == lyricTitleOverride) return
+        lyricTitleOverride = normalized
+        val metadata = mediaMetadata
+        val events = Player.Events(FlagSet.Builder().add(Player.EVENT_MEDIA_METADATA_CHANGED).build())
+        metadataListeners.toList().forEach {
+            it.onMediaMetadataChanged(metadata)
+            it.onEvents(this, events)
+        }
+    }
+
+    private fun applyLyricOverride(base: MediaMetadata): MediaMetadata {
+        val lyric = lyricTitleOverride ?: return base
+        return base.buildUpon()
+            .setTitle(lyric)
+            .setDisplayTitle(lyric)
+            .build()
+    }
+
+    /**
+     * 显式转发全部 Player.Listener 回调（Kotlin 接口委托 `by` 不会转发 Java default 方法），
+     * 仅在 `onMediaMetadataChanged` 中注入通知栏歌词标题覆写。
+     */
+    private inner class LyricForwardingListener(private val delegate: Player.Listener) : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) = delegate.onEvents(player, events)
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) = delegate.onTimelineChanged(timeline, reason)
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = delegate.onMediaItemTransition(mediaItem, reason)
+        override fun onTracksChanged(tracks: Tracks) = delegate.onTracksChanged(tracks)
+        override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) = delegate.onMediaMetadataChanged(applyLyricOverride(mediaMetadata))
+        override fun onPlaylistMetadataChanged(mediaMetadata: MediaMetadata) = delegate.onPlaylistMetadataChanged(mediaMetadata)
+        override fun onIsLoadingChanged(isLoading: Boolean) = delegate.onIsLoadingChanged(isLoading)
+        override fun onAvailableCommandsChanged(availableCommands: Player.Commands) = delegate.onAvailableCommandsChanged(availableCommands)
+        override fun onTrackSelectionParametersChanged(parameters: TrackSelectionParameters) = delegate.onTrackSelectionParametersChanged(parameters)
+        override fun onPlaybackStateChanged(playbackState: Int) = delegate.onPlaybackStateChanged(playbackState)
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = delegate.onPlayWhenReadyChanged(playWhenReady, reason)
+        override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) = delegate.onPlaybackSuppressionReasonChanged(playbackSuppressionReason)
+        override fun onIsPlayingChanged(isPlaying: Boolean) = delegate.onIsPlayingChanged(isPlaying)
+        override fun onRepeatModeChanged(repeatMode: Int) = delegate.onRepeatModeChanged(repeatMode)
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = delegate.onShuffleModeEnabledChanged(shuffleModeEnabled)
+        override fun onPlayerError(error: PlaybackException) = delegate.onPlayerError(error)
+        override fun onPlayerErrorChanged(error: PlaybackException?) = delegate.onPlayerErrorChanged(error)
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) = delegate.onPositionDiscontinuity(oldPosition, newPosition, reason)
+        override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) = delegate.onPlaybackParametersChanged(playbackParameters)
+        override fun onSeekBackIncrementChanged(seekBackIncrementMs: Long) = delegate.onSeekBackIncrementChanged(seekBackIncrementMs)
+        override fun onSeekForwardIncrementChanged(seekForwardIncrementMs: Long) = delegate.onSeekForwardIncrementChanged(seekForwardIncrementMs)
+        override fun onMaxSeekToPreviousPositionChanged(maxSeekToPreviousPositionMs: Long) = delegate.onMaxSeekToPreviousPositionChanged(maxSeekToPreviousPositionMs)
+        override fun onAudioSessionIdChanged(audioSessionId: Int) = delegate.onAudioSessionIdChanged(audioSessionId)
+        override fun onAudioAttributesChanged(audioAttributes: AudioAttributes) = delegate.onAudioAttributesChanged(audioAttributes)
+        override fun onVolumeChanged(volume: Float) = delegate.onVolumeChanged(volume)
+        override fun onSkipSilenceEnabledChanged(skipSilenceEnabled: Boolean) = delegate.onSkipSilenceEnabledChanged(skipSilenceEnabled)
+        override fun onDeviceInfoChanged(deviceInfo: DeviceInfo) = delegate.onDeviceInfoChanged(deviceInfo)
+        override fun onDeviceVolumeChanged(volume: Int, muted: Boolean) = delegate.onDeviceVolumeChanged(volume, muted)
+        override fun onVideoSizeChanged(videoSize: VideoSize) = delegate.onVideoSizeChanged(videoSize)
+        override fun onSurfaceSizeChanged(width: Int, height: Int) = delegate.onSurfaceSizeChanged(width, height)
+        override fun onRenderedFirstFrame() = delegate.onRenderedFirstFrame()
+        override fun onCues(cueGroup: CueGroup) = delegate.onCues(cueGroup)
+        override fun onMetadata(metadata: Metadata) = delegate.onMetadata(metadata)
+    }
 }

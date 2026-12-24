@@ -122,6 +122,7 @@ fun SettingsScreen() {
                         )
                     }
                     TeakSettingsSwitchRow("向服务器上报播放", "更新 Emby 中的播放次数与最近播放", settings.reportPlayback) { settings.updateReport(it) }
+                    TeakSettingsSwitchRow("通知显示歌词", "系统持续通知用实时歌词替代歌曲标题", settings.notificationLyrics) { graph.setNotificationLyrics(it) }
                 }
             }
             item {
