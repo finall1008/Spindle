@@ -24,6 +24,36 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/Spindle"
 chmod +x "$MACOS_DIR/Spindle"
 
+# 仅当编译产物包含真正的动态链接 framework / dylib 时，才复制到 Contents/Frameworks 并配置 rpath
+# （MPVKit 的静态 .framework 为 ar archive，已静态链入主二进制，不能拷贝进 Frameworks）
+RELEASE_DIR="$(dirname "$BIN_PATH")"
+FRAMEWORKS_DIR="$CONTENTS/Frameworks"
+COPIED_FRAMEWORKS=0
+shopt -s nullglob
+for item in "$RELEASE_DIR"/*.framework "$RELEASE_DIR"/*.dylib; do
+  if [[ -d "$item" ]]; then
+    fw_name="$(basename "$item" .framework)"
+    fw_bin="$item/$fw_name"
+    if [[ ! -e "$fw_bin" ]] || ! file -b "$fw_bin" | grep -q "dynamically linked shared library"; then
+      continue
+    fi
+  else
+    if ! file -b "$item" | grep -q "dynamically linked shared library"; then
+      continue
+    fi
+  fi
+  mkdir -p "$FRAMEWORKS_DIR"
+  cp -R "$item" "$FRAMEWORKS_DIR/"
+  COPIED_FRAMEWORKS=1
+done
+shopt -u nullglob
+
+if [[ "$COPIED_FRAMEWORKS" -eq 1 ]]; then
+  if ! otool -l "$MACOS_DIR/Spindle" | grep -q "@executable_path/../Frameworks"; then
+    install_name_tool -add_rpath "@executable_path/../Frameworks" "$MACOS_DIR/Spindle"
+  fi
+fi
+
 # 用 Swift + CoreGraphics 生成干净的唱片渐变应用图标 (.icns)
 ICONSET_DIR="$(mktemp -d)/Spindle.iconset"
 mkdir -p "$ICONSET_DIR"
@@ -137,5 +167,19 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+if [[ -d "$FRAMEWORKS_DIR" ]]; then
+  find "$FRAMEWORKS_DIR" -maxdepth 2 \( -name "*.framework" -o -name "*.dylib" \) -print0 | while IFS= read -r -d '' fw; do
+    codesign --force --sign - "$fw" >/dev/null 2>&1 || true
+  done
+fi
 codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
+
+# 校验二进制不存在指向 .build 或本机非系统路径的悬空动态依赖
+BAD_DEPS="$(otool -L "$MACOS_DIR/Spindle" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/System/Library/|/usr/lib/|@executable_path/|@loader_path/|@rpath/)' || true)"
+if [[ -n "$BAD_DEPS" ]]; then
+  echo "检测到非系统动态库绝对路径依赖:" >&2
+  echo "$BAD_DEPS" >&2
+  exit 1
+fi
+
 echo "=> 构建完成: $APP_BUNDLE"

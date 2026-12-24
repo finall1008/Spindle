@@ -1,5 +1,4 @@
 import AppKit
-import AVFoundation
 import Foundation
 import MediaPlayer
 import Observation
@@ -20,12 +19,20 @@ public final class AudioPlayerEngine {
     public private(set) var currentLyrics: [LyricLine] = []
     public private(set) var lyricsLoading: Bool = false
     public private(set) var sleepTimerEnd: Date?
+    public private(set) var activeLyricLine: String?
+
+    public var sleepRemainingMinutes: Int? {
+        guard let end = sleepTimerEnd else { return nil }
+        let remaining = end.timeIntervalSinceNow
+        guard remaining > 0 else { return nil }
+        return Int(ceil(remaining / 60.0))
+    }
 
     public var volume: Float {
         didSet {
             let clamped = min(max(0, volume), 1)
             if clamped != volume { volume = clamped }
-            player.volume = clamped
+            backend?.setVolume(clamped)
             settings.volume = clamped
         }
     }
@@ -33,9 +40,8 @@ public final class AudioPlayerEngine {
     public var playbackRate: Float {
         didSet {
             settings.playbackRate = playbackRate
-            if isPlaying {
-                player.rate = playbackRate
-            }
+            backend?.setSpeed(playbackRate)
+            refreshActiveLyricLine(atMs: positionMs)
             updateNowPlayingInfo()
         }
     }
@@ -55,15 +61,27 @@ public final class AudioPlayerEngine {
     private let settings: SettingsStore
     private let cache: AudioCacheManager
     private let artwork: ArtworkLoader
+    private let baseDirectory: URL
     private let stateFileURL: URL
 
-    private let player = AVPlayer()
-    private var timeObserver: Any?
-    private var endObserver: NSObjectProtocol?
+    private let backend: MpvPlayerBackend?
+    private let streamProxy = StreamCacheProxy()
+
+    private var hasLoadedMedia = false
+    private var mpvPaused = true
+    private var mpvBuffering = false
+    private var mpvIdleActive = true
+    private var lastPositionPublishTime: TimeInterval = 0
+
+    private var preloadedNextQueueIndex: Int?
+    private var preloadedNextTrackId: String?
+    private var preloadedNextIsTranscoded = false
+
     private var playSessionId = UUID().uuidString
     private var currentItemIsTranscoded = false
     private var lastReportedSec: Int = -1
     private var hasBumpedCurrentTrack = false
+    private var currentLyricCues: [LyricCue] = []
     private var lyricsTask: Task<Void, Never>?
     private var sleepTask: Task<Void, Never>?
     private var nowPlayingArtData: Data?
@@ -78,6 +96,7 @@ public final class AudioPlayerEngine {
         cache: AudioCacheManager,
         artwork: ArtworkLoader
     ) {
+        self.baseDirectory = directory
         self.client = client
         self.library = library
         self.settings = settings
@@ -86,65 +105,191 @@ public final class AudioPlayerEngine {
         self.stateFileURL = directory.appendingPathComponent("playback_state.json")
         self.volume = settings.volume
         self.playbackRate = settings.playbackRate
+        self.backend = try? MpvPlayerBackend()
 
-        player.volume = settings.volume
-        player.automaticallyWaitsToMinimizeStalling = true
+        if let backend {
+            backend.setVolume(settings.volume)
+            backend.setSpeed(settings.playbackRate)
+            backend.onEvent = { [weak self] event in
+                Task { @MainActor [weak self] in
+                    self?.handleMpvEvent(event)
+                }
+            }
+        }
 
-        setupObservers()
+        // 启动时同步均衡器与 ReplayGain 配置到 libmpv
+        applyEqualizer(settings.equalizer)
+        applyReplayGain()
+
         setupRemoteCommands()
         restoreState()
     }
 
-    private func setupObservers() {
-        let interval = CMTime(seconds: 0.15, preferredTimescale: 600)
-        timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
-            Task { @MainActor [weak self] in
-                self?.onTimeTick(time)
-            }
-        }
+    // MARK: - Equalizer & ReplayGain
 
-        endObserver = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemDidPlayToEndTime,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            let endedItem = notification.object as? AVPlayerItem
-            MainActor.assumeIsolated {
-                guard let self, let endedItem, endedItem === self.player.currentItem else { return }
-                self.onTrackEnded()
+    public func applyEqualizer(_ config: EqualizerConfig) {
+        let normalized = config.normalized()
+        if settings.equalizer != normalized {
+            settings.equalizer = normalized
+        }
+        _ = backend?.applyEqualizer(normalized)
+    }
+
+    public func applyReplayGain() {
+        backend?.applyReplayGain(
+            mode: settings.replayGainMode,
+            preampDb: 4.0,
+            fallbackDb: settings.replayGainFallbackDb,
+            clip: false
+        )
+    }
+
+    // MARK: - libmpv Event Handling
+
+    private func handleMpvEvent(_ event: MpvEvent) {
+        switch event {
+        case .timePosition(let sec):
+            let newMs = Int64(sec * 1000)
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastPositionPublishTime >= 0.1 || abs(newMs - positionMs) >= 500 {
+                lastPositionPublishTime = now
+                positionMs = newMs
+            }
+            refreshActiveLyricLine(atMs: newMs)
+            handlePlaybackProgress(posMs: newMs)
+
+        case .duration(let sec):
+            let newDur = Int64(sec * 1000)
+            if newDur > 0 && newDur != durationMs {
+                durationMs = newDur
+                updateNowPlayingInfo()
+            }
+
+        case .paused(let paused):
+            mpvPaused = paused
+            syncPlaybackFlags()
+
+        case .buffering(let buffering):
+            mpvBuffering = buffering
+            syncPlaybackFlags()
+
+        case .coreIdle:
+            syncPlaybackFlags()
+
+        case .idleActive(let idle):
+            mpvIdleActive = idle
+            if idle {
+                hasLoadedMedia = false
+            }
+            syncPlaybackFlags()
+
+        case .fileStarted:
+            hasLoadedMedia = true
+
+        case .fileLoaded:
+            hasLoadedMedia = true
+            syncPlaybackFlags()
+            updateNowPlayingInfo()
+
+        case .gaplessTransition:
+            handleGaplessAdvance()
+
+        case .trackEnded(_, let reason):
+            switch reason {
+            case .eof:
+                onTrackEnded()
+            case .error:
+                isPlaying = false
+                isBuffering = false
+                updateNowPlayingInfo()
+            case .stop, .quit, .redirect, .unknown:
+                break
             }
         }
     }
 
-    private func onTimeTick(_ time: CMTime) {
-        let sec = time.seconds
-        if sec.isFinite && sec >= 0 {
-            positionMs = Int64(sec * 1000)
-        }
-        if let itemDur = player.currentItem?.duration.seconds, itemDur.isFinite && itemDur > 0 {
-            durationMs = Int64(itemDur * 1000)
-        } else if let t = currentTrack, t.durationMs > 0 {
-            durationMs = t.durationMs
-        }
-
-        let playingNow = player.timeControlStatus == .playing
-        let waitingNow = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+    private func syncPlaybackFlags() {
+        let playingNow = hasLoadedMedia && !mpvPaused && !mpvIdleActive
+        let bufferingNow = hasLoadedMedia && mpvBuffering && !mpvPaused
+        let changed = (isPlaying != playingNow)
         if isPlaying != playingNow { isPlaying = playingNow }
-        if isBuffering != waitingNow { isBuffering = waitingNow }
-
-        if playingNow, let track = currentTrack {
-            let curSec = Int(positionMs / 1000)
-            // 播超过 30 秒或一半时记一次本地播放计数
-            if !hasBumpedCurrentTrack && (curSec >= 30 || (durationMs > 0 && positionMs >= durationMs / 2)) {
-                hasBumpedCurrentTrack = true
-                library.bumpPlayed(trackId: track.id)
-            }
-            // 每 10 秒上报一次进度给 Emby
-            if settings.reportPlayback && abs(curSec - lastReportedSec) >= 10 {
-                lastReportedSec = curSec
-                report("Progress", track: track, paused: false)
-            }
+        if isBuffering != bufferingNow { isBuffering = bufferingNow }
+        if changed {
+            updateNowPlayingInfo()
         }
+    }
+
+    private func handlePlaybackProgress(posMs: Int64) {
+        guard isPlaying, let track = currentTrack else { return }
+        let curSec = Int(posMs / 1000)
+        // 播超过 30 秒或一半时记一次本地播放计数
+        if !hasBumpedCurrentTrack && (curSec >= 30 || (durationMs > 0 && posMs >= durationMs / 2)) {
+            hasBumpedCurrentTrack = true
+            library.bumpPlayed(trackId: track.id)
+        }
+        // 每 10 秒上报一次进度给 Emby
+        if settings.reportPlayback && abs(curSec - lastReportedSec) >= 10 {
+            lastReportedSec = curSec
+            report("Progress", track: track, paused: false, positionOverrideMs: posMs)
+        }
+    }
+
+    private func handleGaplessAdvance() {
+        let previousTrack = currentTrack
+        if let previousTrack, settings.reportPlayback {
+            report("Stopped", track: previousTrack, paused: true)
+        }
+
+        let targetIndex: Int?
+        if let preIdx = preloadedNextQueueIndex,
+           let preId = preloadedNextTrackId,
+           queue.trackIds.indices.contains(preIdx),
+           queue.trackIds[preIdx] == preId {
+            targetIndex = preIdx
+        } else {
+            targetIndex = queue.nextIndex(manual: false)
+        }
+
+        let nextWasTranscoded = preloadedNextIsTranscoded
+        preloadedNextQueueIndex = nil
+        preloadedNextTrackId = nil
+        preloadedNextIsTranscoded = false
+
+        guard let nextIdx = targetIndex else {
+            isPlaying = false
+            updateNowPlayingInfo()
+            persistState()
+            return
+        }
+
+        queue.currentIndex = nextIdx
+        currentItemIsTranscoded = nextWasTranscoded
+        playSessionId = UUID().uuidString
+        lastReportedSec = -1
+        hasBumpedCurrentTrack = false
+        positionMs = 0
+        lastPositionPublishTime = ProcessInfo.processInfo.systemUptime
+        hasLoadedMedia = true
+        mpvPaused = false
+        isPlaying = true
+
+        if let nextTrack = currentTrack {
+            durationMs = nextTrack.durationMs
+            if settings.reportPlayback {
+                report("Start", track: nextTrack, paused: false, positionOverrideMs: 0)
+            }
+            loadLyrics(for: nextTrack)
+            loadNowPlayingArtwork(for: nextTrack)
+        } else {
+            durationMs = 0
+            currentLyrics = []
+            currentLyricCues = []
+            activeLyricLine = nil
+        }
+
+        updateNowPlayingInfo()
+        syncPreloadedNextTrack()
+        persistState()
     }
 
     private func onTrackEnded() {
@@ -155,7 +300,10 @@ public final class AudioPlayerEngine {
             queue.currentIndex = nextIdx
             loadCurrentTrack(autoPlay: true, startPositionMs: 0)
         } else {
+            hasLoadedMedia = false
+            mpvPaused = true
             isPlaying = false
+            isBuffering = false
             updateNowPlayingInfo()
         }
         persistState()
@@ -190,13 +338,13 @@ public final class AudioPlayerEngine {
     }
 
     public func togglePlayPause() {
-        if player.currentItem == nil {
+        if !hasLoadedMedia {
             if currentTrack != nil {
                 loadCurrentTrack(autoPlay: true, startPositionMs: positionMs)
             }
             return
         }
-        if isPlaying || player.rate > 0 {
+        if isPlaying || !mpvPaused {
             pause()
         } else {
             resume()
@@ -204,13 +352,15 @@ public final class AudioPlayerEngine {
     }
 
     public func resume() {
-        if player.currentItem == nil {
+        if !hasLoadedMedia {
             if currentTrack != nil {
                 loadCurrentTrack(autoPlay: true, startPositionMs: positionMs)
             }
             return
         }
-        player.playImmediately(atRate: playbackRate)
+        mpvPaused = false
+        backend?.setSpeed(playbackRate)
+        backend?.setPaused(false)
         isPlaying = true
         updateNowPlayingInfo()
         if let track = currentTrack, settings.reportPlayback {
@@ -219,8 +369,10 @@ public final class AudioPlayerEngine {
     }
 
     public func pause() {
-        player.pause()
+        mpvPaused = true
+        backend?.setPaused(true)
         isPlaying = false
+        isBuffering = false
         updateNowPlayingInfo()
         persistState()
         if let track = currentTrack, settings.reportPlayback {
@@ -256,49 +408,56 @@ public final class AudioPlayerEngine {
     }
 
     public func seek(toMs targetMs: Int64) {
-        let clamped = max(0, min(targetMs, max(durationMs, targetMs)))
-        // 转码流不支持中途 seek 时自动切回原始直连流（复刻 QueuePlayer.ensureSeekable）
+        let clamped: Int64
+        if durationMs > 0 {
+            clamped = min(max(0, targetMs), durationMs)
+        } else {
+            clamped = max(0, targetMs)
+        }
+
+        // 转码流不支持中途 seek 时自动切回原始直连流（复刻 Android QueuePlayer.ensureSeekable）
         if clamped > 0 && currentItemIsTranscoded, let track = currentTrack,
-           let directURL = cache.localFileURL(for: track) ?? client.streamURL(trackId: track.id, maxBitrate: nil) {
+           let directURL = resolveDirectStreamURL(for: track) {
             currentItemIsTranscoded = false
             let wasPlaying = isPlaying
-            let item = AVPlayerItem(url: directURL)
-            player.replaceCurrentItem(with: item)
-            let cm = CMTime(value: clamped, timescale: 1000)
-            Self.seekPlayer(player, to: cm) { [weak self] in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    if wasPlaying { self.player.playImmediately(atRate: self.playbackRate) }
-                    self.updateNowPlayingInfo()
-                }
-            }
             positionMs = clamped
+            lastPositionPublishTime = ProcessInfo.processInfo.systemUptime
+            refreshActiveLyricLine(atMs: clamped)
+            backend?.load(url: directURL, startPositionMs: clamped, autoPlay: wasPlaying)
+            preloadedNextQueueIndex = nil
+            preloadedNextTrackId = nil
+            preloadedNextIsTranscoded = false
+            syncPreloadedNextTrack()
+            updateNowPlayingInfo()
             return
         }
 
-        let cm = CMTime(value: clamped, timescale: 1000)
         positionMs = clamped
-        Self.seekPlayer(player, to: cm) { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.updateNowPlayingInfo()
-            }
+        lastPositionPublishTime = ProcessInfo.processInfo.systemUptime
+        refreshActiveLyricLine(atMs: clamped)
+        if hasLoadedMedia {
+            backend?.seek(toSeconds: Double(clamped) / 1000.0)
         }
+        updateNowPlayingInfo()
     }
 
     // MARK: - Queue Operations
 
     public func toggleShuffle() {
         queue.setShuffle(!queue.shuffleEnabled)
+        syncPreloadedNextTrack()
         persistState()
     }
 
     public func reshuffle() {
         queue.reshuffle()
+        syncPreloadedNextTrack()
         persistState()
     }
 
     public func cycleRepeatMode() {
         queue.repeatMode = queue.repeatMode.next
+        syncPreloadedNextTrack()
         persistState()
     }
 
@@ -308,6 +467,8 @@ public final class AudioPlayerEngine {
         queue.playNext(tracks.map(\.id))
         if wasEmpty {
             loadCurrentTrack(autoPlay: true, startPositionMs: 0)
+        } else {
+            syncPreloadedNextTrack()
         }
         persistState()
     }
@@ -318,12 +479,15 @@ public final class AudioPlayerEngine {
         queue.append(tracks.map(\.id))
         if wasEmpty {
             loadCurrentTrack(autoPlay: true, startPositionMs: 0)
+        } else {
+            syncPreloadedNextTrack()
         }
         persistState()
     }
 
     public func moveQueueItems(from source: IndexSet, to destination: Int) {
         queue.move(from: source, to: destination)
+        syncPreloadedNextTrack()
         persistState()
     }
 
@@ -333,7 +497,37 @@ public final class AudioPlayerEngine {
             stopAndClear()
         } else if wasCurrent {
             loadCurrentTrack(autoPlay: isPlaying, startPositionMs: 0)
+        } else {
+            syncPreloadedNextTrack()
         }
+        persistState()
+    }
+
+    /// 保留当前正在播放的曲目，仅清除队列中当前曲目之后的待播项并持久化。
+    public func clearUpcomingQueue() {
+        guard !queue.trackIds.isEmpty, queue.trackIds.indices.contains(queue.currentIndex) else { return }
+        let keepCount = queue.currentIndex + 1
+        if keepCount < queue.trackIds.count {
+            let removedIds = Array(queue.trackIds[keepCount...])
+            queue.trackIds.removeSubrange(keepCount...)
+            if var orig = queue.originalOrder {
+                var toDrop: [String: Int] = [:]
+                for id in removedIds { toDrop[id, default: 0] += 1 }
+                orig.removeAll { id in
+                    if let left = toDrop[id], left > 0 {
+                        toDrop[id] = left - 1
+                        return true
+                    }
+                    return false
+                }
+                queue.originalOrder = orig
+            }
+        }
+        preloadedNextQueueIndex = nil
+        preloadedNextTrackId = nil
+        preloadedNextIsTranscoded = false
+        backend?.clearNextTrack()
+        syncPreloadedNextTrack()
         persistState()
     }
 
@@ -341,14 +535,21 @@ public final class AudioPlayerEngine {
         if let track = currentTrack, settings.reportPlayback {
             report("Stopped", track: track, paused: true)
         }
-        player.pause()
-        player.replaceCurrentItem(with: nil)
+        backend?.stop()
         queue.clear()
+        hasLoadedMedia = false
+        mpvPaused = true
+        mpvBuffering = false
+        preloadedNextQueueIndex = nil
+        preloadedNextTrackId = nil
+        preloadedNextIsTranscoded = false
         isPlaying = false
         isBuffering = false
         positionMs = 0
         durationMs = 0
         currentLyrics = []
+        currentLyricCues = []
+        activeLyricLine = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         persistState()
     }
@@ -373,62 +574,132 @@ public final class AudioPlayerEngine {
         }
     }
 
-    // MARK: - Internal Track Loading
+    // MARK: - Internal Track Loading & Gapless Preload
+
+    private func resolveDirectStreamURL(for track: Track) -> URL? {
+        if let localURL = cache.localFileURL(for: track) {
+            return localURL
+        }
+        guard let upstream = client.streamURL(trackId: track.id, maxBitrate: nil) else {
+            return nil
+        }
+        if settings.cacheSizeMb > 0 {
+            let cacheDir = baseDirectory.appendingPathComponent("stream-cache", isDirectory: true)
+            let maxBytes = Int64(settings.cacheSizeMb) * 1024 * 1024
+            let ext = StreamCacheProxy.fileExtension(for: track)
+            if let proxied = streamProxy.proxyURL(
+                trackId: track.id,
+                fileExtension: ext,
+                upstreamURL: upstream,
+                cacheDir: cacheDir,
+                maxCacheBytes: maxBytes,
+                onCached: { [weak cache] in
+                    Task { @MainActor [weak cache] in
+                        cache?.refreshIndex()
+                    }
+                }
+            ) {
+                return proxied
+            }
+        }
+        return upstream
+    }
+
+    private func resolvePlaybackSource(for track: Track) -> (url: URL, isTranscoded: Bool)? {
+        if let localURL = cache.localFileURL(for: track) {
+            return (localURL, false)
+        }
+        // 开启转码档位时不走后台偷拉原始流，避免双倍流量
+        if let maxBitrate = settings.streamQuality.bitrate {
+            guard let url = client.streamURL(trackId: track.id, maxBitrate: maxBitrate) else { return nil }
+            return (url, true)
+        }
+        guard let direct = resolveDirectStreamURL(for: track) else { return nil }
+        return (direct, false)
+    }
 
     private func loadCurrentTrack(autoPlay: Bool, startPositionMs: Int64) {
         guard let track = currentTrack else {
-            player.pause()
-            player.replaceCurrentItem(with: nil)
+            backend?.stop()
+            hasLoadedMedia = false
+            mpvPaused = true
             isPlaying = false
             return
         }
 
-        let localURL = cache.localFileURL(for: track)
-        let targetURL: URL?
-        if let localURL {
-            targetURL = localURL
-            currentItemIsTranscoded = false
-        } else {
-            let maxBitrate = settings.streamQuality.bitrate
-            targetURL = client.streamURL(trackId: track.id, maxBitrate: maxBitrate)
-            currentItemIsTranscoded = (maxBitrate != nil)
-            // 边听边存
-            cache.cacheInBackgroundIfNeeded(track: track)
-        }
+        guard let source = resolvePlaybackSource(for: track) else { return }
 
-        guard let url = targetURL else { return }
-
+        currentItemIsTranscoded = source.isTranscoded
         playSessionId = UUID().uuidString
         lastReportedSec = -1
         hasBumpedCurrentTrack = false
         durationMs = track.durationMs
         positionMs = startPositionMs
+        lastPositionPublishTime = ProcessInfo.processInfo.systemUptime
+        hasLoadedMedia = true
+        mpvPaused = !autoPlay
+        mpvIdleActive = false
+        isPlaying = autoPlay
 
-        let item = AVPlayerItem(url: url)
-        player.replaceCurrentItem(with: item)
-        if startPositionMs > 0 {
-            let cm = CMTime(value: startPositionMs, timescale: 1000)
-            player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
-        }
-        if autoPlay {
-            player.playImmediately(atRate: playbackRate)
-            isPlaying = true
-            if settings.reportPlayback {
-                report("Start", track: track, paused: false)
-            }
-        } else {
-            player.pause()
-            isPlaying = false
+        backend?.setVolume(volume)
+        backend?.setSpeed(playbackRate)
+        backend?.load(url: source.url, startPositionMs: startPositionMs, autoPlay: autoPlay)
+
+        preloadedNextQueueIndex = nil
+        preloadedNextTrackId = nil
+        preloadedNextIsTranscoded = false
+
+        if autoPlay && settings.reportPlayback {
+            report("Start", track: track, paused: false, positionOverrideMs: startPositionMs)
         }
 
+        syncPreloadedNextTrack()
         loadLyrics(for: track)
         loadNowPlayingArtwork(for: track)
         updateNowPlayingInfo()
     }
 
+    private func syncPreloadedNextTrack() {
+        guard hasLoadedMedia else {
+            preloadedNextQueueIndex = nil
+            preloadedNextTrackId = nil
+            preloadedNextIsTranscoded = false
+            backend?.clearNextTrack()
+            return
+        }
+        guard let nextIdx = queue.nextIndex(manual: false),
+              queue.trackIds.indices.contains(nextIdx) else {
+            preloadedNextQueueIndex = nil
+            preloadedNextTrackId = nil
+            preloadedNextIsTranscoded = false
+            backend?.clearNextTrack()
+            return
+        }
+        let nextId = queue.trackIds[nextIdx]
+        // 避免在曲目与目标未变化时重复移除再追加
+        if preloadedNextQueueIndex == nextIdx && preloadedNextTrackId == nextId {
+            return
+        }
+        guard let nextTrack = library.snapshot.tracks[nextId],
+              let source = resolvePlaybackSource(for: nextTrack) else {
+            preloadedNextQueueIndex = nil
+            preloadedNextTrackId = nil
+            preloadedNextIsTranscoded = false
+            backend?.clearNextTrack()
+            return
+        }
+
+        preloadedNextQueueIndex = nextIdx
+        preloadedNextTrackId = nextId
+        preloadedNextIsTranscoded = source.isTranscoded
+        backend?.setNextTrack(url: source.url)
+    }
+
     private func loadLyrics(for track: Track) {
         lyricsTask?.cancel()
         currentLyrics = []
+        currentLyricCues = []
+        activeLyricLine = nil
         guard track.lyricsStreamIndex != nil else {
             lyricsLoading = false
             return
@@ -439,7 +710,20 @@ public final class AudioPlayerEngine {
             let lines = await self.library.lyrics(for: track) ?? []
             guard !Task.isCancelled, self.currentTrack?.id == track.id else { return }
             self.currentLyrics = lines
+            self.currentLyricCues = MenuBarLyrics.buildCues(lines)
             self.lyricsLoading = false
+            self.refreshActiveLyricLine(atMs: self.positionMs)
+        }
+    }
+
+    private func refreshActiveLyricLine(atMs posMs: Int64) {
+        guard !currentLyricCues.isEmpty else {
+            if activeLyricLine != nil { activeLyricLine = nil }
+            return
+        }
+        let eval = MenuBarLyrics.evaluate(cues: currentLyricCues, positionMs: posMs, speed: playbackRate)
+        if activeLyricLine != eval.text {
+            activeLyricLine = eval.text
         }
     }
 
@@ -459,8 +743,8 @@ public final class AudioPlayerEngine {
         }
     }
 
-    private func report(_ kind: String, track: Track, paused: Bool) {
-        let pos = positionMs
+    private func report(_ kind: String, track: Track, paused: Bool, positionOverrideMs: Int64? = nil) {
+        let pos = positionOverrideMs ?? positionMs
         let sid = playSessionId
         let emby = client
         Task.detached(priority: .utility) {
@@ -515,12 +799,6 @@ public final class AudioPlayerEngine {
     private nonisolated static func makeMediaArtwork(data: Data, size: NSSize) -> MPMediaItemArtwork {
         MPMediaItemArtwork(boundsSize: size) { _ in
             NSImage(data: data) ?? NSImage(size: size)
-        }
-    }
-
-    private nonisolated static func seekPlayer(_ player: AVPlayer, to time: CMTime, completion: @escaping @Sendable () -> Void) {
-        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
-            completion()
         }
     }
 

@@ -86,6 +86,10 @@ public struct PersistedSettings: Codable, Sendable {
     public var pinnedPlaylists: [String]
     public var volume: Float
     public var playbackRate: Float
+    public var equalizer: EqualizerConfig
+    public var replayGainMode: ReplayGainMode
+    public var replayGainFallbackDb: Int
+    public var menuBarLyricsEnabled: Bool
 
     public init(
         session: ServerSession? = nil,
@@ -98,7 +102,11 @@ public struct PersistedSettings: Codable, Sendable {
         reportPlayback: Bool = true,
         pinnedPlaylists: [String] = [],
         volume: Float = 0.85,
-        playbackRate: Float = 1.0
+        playbackRate: Float = 1.0,
+        equalizer: EqualizerConfig = EqualizerConfig(),
+        replayGainMode: ReplayGainMode = .off,
+        replayGainFallbackDb: Int = 0,
+        menuBarLyricsEnabled: Bool = false
     ) {
         self.session = session
         self.deviceId = deviceId
@@ -111,6 +119,47 @@ public struct PersistedSettings: Codable, Sendable {
         self.pinnedPlaylists = pinnedPlaylists
         self.volume = volume
         self.playbackRate = playbackRate
+        self.equalizer = equalizer.normalized()
+        self.replayGainMode = replayGainMode
+        self.replayGainFallbackDb = replayGainFallbackDb
+        self.menuBarLyricsEnabled = menuBarLyricsEnabled
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case session
+        case deviceId
+        case streamQuality
+        case syncInterval
+        case cacheSizeMb
+        case appearanceMode
+        case blurEnabled
+        case reportPlayback
+        case pinnedPlaylists
+        case volume
+        case playbackRate
+        case equalizer
+        case replayGainMode
+        case replayGainFallbackDb
+        case menuBarLyricsEnabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.session = try container.decodeIfPresent(ServerSession.self, forKey: .session)
+        self.deviceId = try container.decodeIfPresent(String.self, forKey: .deviceId) ?? UUID().uuidString
+        self.streamQuality = try container.decodeIfPresent(StreamQuality.self, forKey: .streamQuality) ?? .original
+        self.syncInterval = try container.decodeIfPresent(SyncInterval.self, forKey: .syncInterval) ?? .h1
+        self.cacheSizeMb = try container.decodeIfPresent(Int.self, forKey: .cacheSizeMb) ?? 2048
+        self.appearanceMode = try container.decodeIfPresent(AppearanceMode.self, forKey: .appearanceMode) ?? .system
+        self.blurEnabled = try container.decodeIfPresent(Bool.self, forKey: .blurEnabled) ?? true
+        self.reportPlayback = try container.decodeIfPresent(Bool.self, forKey: .reportPlayback) ?? true
+        self.pinnedPlaylists = try container.decodeIfPresent([String].self, forKey: .pinnedPlaylists) ?? []
+        self.volume = try container.decodeIfPresent(Float.self, forKey: .volume) ?? 0.85
+        self.playbackRate = try container.decodeIfPresent(Float.self, forKey: .playbackRate) ?? 1.0
+        self.equalizer = (try container.decodeIfPresent(EqualizerConfig.self, forKey: .equalizer) ?? EqualizerConfig()).normalized()
+        self.replayGainMode = try container.decodeIfPresent(ReplayGainMode.self, forKey: .replayGainMode) ?? .off
+        self.replayGainFallbackDb = try container.decodeIfPresent(Int.self, forKey: .replayGainFallbackDb) ?? 0
+        self.menuBarLyricsEnabled = try container.decodeIfPresent(Bool.self, forKey: .menuBarLyricsEnabled) ?? false
     }
 }
 
@@ -148,6 +197,18 @@ public final class SettingsStore {
     public var playbackRate: Float {
         didSet { persist() }
     }
+    public var equalizer: EqualizerConfig {
+        didSet { persist() }
+    }
+    public var replayGainMode: ReplayGainMode {
+        didSet { persist() }
+    }
+    public var replayGainFallbackDb: Int {
+        didSet { persist() }
+    }
+    public var menuBarLyricsEnabled: Bool {
+        didSet { persist() }
+    }
 
     public let appSupportDir: URL
     private let fileURL: URL
@@ -182,6 +243,10 @@ public final class SettingsStore {
         self.pinnedPlaylists = loaded.pinnedPlaylists
         self.volume = loaded.volume
         self.playbackRate = loaded.playbackRate
+        self.equalizer = loaded.equalizer.normalized()
+        self.replayGainMode = loaded.replayGainMode
+        self.replayGainFallbackDb = loaded.replayGainFallbackDb
+        self.menuBarLyricsEnabled = loaded.menuBarLyricsEnabled
 
         persist()
     }
@@ -210,7 +275,11 @@ public final class SettingsStore {
             reportPlayback: reportPlayback,
             pinnedPlaylists: pinnedPlaylists,
             volume: volume,
-            playbackRate: playbackRate
+            playbackRate: playbackRate,
+            equalizer: equalizer,
+            replayGainMode: replayGainMode,
+            replayGainFallbackDb: replayGainFallbackDb,
+            menuBarLyricsEnabled: menuBarLyricsEnabled
         )
         do {
             try FileManager.default.createDirectory(at: appSupportDir, withIntermediateDirectories: true)

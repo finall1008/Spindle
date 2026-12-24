@@ -11,9 +11,15 @@ let package = Package(
         .library(name: "SpindleCore", targets: ["SpindleCore"]),
         .executable(name: "Spindle", targets: ["SpindleApp"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/mpvkit/MPVKit.git", from: "1.1.1"),
+    ],
     targets: [
         .target(
             name: "SpindleCore",
+            dependencies: [
+                .product(name: "MPVKit", package: "MPVKit"),
+            ],
             path: "Sources/SpindleCore",
             swiftSettings: [
                 .swiftLanguageMode(.v6),
