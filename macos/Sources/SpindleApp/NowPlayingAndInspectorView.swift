@@ -228,18 +228,23 @@ private struct PlaybackSpeedAndTimerMenu: View {
     let onDarkSurface: Bool
 
     private var sleepCancelTitle: String {
-        guard let end = app.player.sleepTimerEnd else { return "关闭定时" }
-        let remainingSec = max(0, end.timeIntervalSinceNow)
-        let remainingMins = max(1, Int(ceil(remainingSec / 60.0)))
+        guard let remainingMins = app.player.sleepRemainingMinutes else { return "关闭定时" }
         return "取消定时（剩 \(remainingMins) 分钟）"
     }
 
     private var isCustomActive: Bool {
-        app.player.sleepTimerEnd != nil || abs(app.player.playbackRate - 1.0) > 0.01
+        app.player.sleepRemainingMinutes != nil
+            || abs(app.player.playbackRate - 1.0) > 0.01
+            || app.settings.equalizer.enabled
     }
 
     var body: some View {
         Menu {
+            Section("音效") {
+                Button("均衡器（\(app.settings.equalizer.summary)）…", systemImage: "slider.vertical.3") {
+                    app.showingEqualizerSheet = true
+                }
+            }
             Section("播放倍速") {
                 ForEach([Float(0.75), 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
                     Button {
@@ -255,7 +260,7 @@ private struct PlaybackSpeedAndTimerMenu: View {
                 }
             }
             Section("定时停止") {
-                if app.player.sleepTimerEnd != nil {
+                if app.player.sleepRemainingMinutes != nil {
                     Button(sleepCancelTitle, role: .destructive) {
                         app.player.setSleepTimer(minutes: nil)
                         app.library.toast("已取消定时停止")
@@ -275,13 +280,13 @@ private struct PlaybackSpeedAndTimerMenu: View {
             }
         } label: {
             if onDarkSurface {
-                Image(systemName: app.player.sleepTimerEnd != nil ? "moon.zzz.fill" : "gauge.with.needle")
+                Image(systemName: app.player.sleepRemainingMinutes != nil ? "moon.zzz.fill" : "gauge.with.needle")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(isCustomActive ? Color.accentColor : .white)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
             } else {
-                Image(systemName: app.player.sleepTimerEnd != nil ? "moon.zzz.fill" : "gauge.with.needle")
+                Image(systemName: app.player.sleepRemainingMinutes != nil ? "moon.zzz.fill" : "gauge.with.needle")
                     .font(.system(size: 12.5))
                     .foregroundStyle(isCustomActive ? Color.accentColor : .secondary)
             }
@@ -289,7 +294,7 @@ private struct PlaybackSpeedAndTimerMenu: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(onDarkSurface ? .hidden : .visible)
         .fixedSize()
-        .help("播放倍速与定时停止")
+        .help("均衡器、播放倍速与定时停止")
     }
 }
 
@@ -448,6 +453,8 @@ struct QueuePaneView: View {
     var body: some View {
         let tracks = app.player.queueTracks
         let currentIndex = app.player.queue.currentIndex
+        let hasUpcoming = app.player.queue.trackIds.indices.contains(currentIndex)
+            && (currentIndex + 1) < app.player.queue.trackIds.count
         let remainingSlice: ArraySlice<Track> = tracks.isEmpty
             ? []
             : tracks[min(max(currentIndex, 0), tracks.count)...]
@@ -470,13 +477,14 @@ struct QueuePaneView: View {
                         .buttonStyle(.glass)
                         .controlSize(.mini)
                     }
-                    Button("清空") {
-                        app.player.stopAndClear()
+                    Button("清空后续") {
+                        app.player.clearUpcomingQueue()
                     }
                     .buttonStyle(.plain)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .disabled(tracks.isEmpty)
+                    .disabled(!hasUpcoming)
+                    .help("清空当前曲目之后的待播队列")
                 }
 
                 Text(
@@ -658,17 +666,7 @@ struct NowPlayingOverlayView: View {
                                         app.editingTrack = track
                                     }
                                     Divider()
-                                    if app.cache.isDownloaded(track.id) {
-                                        Button("删除离线文件", systemImage: "trash", role: .destructive) {
-                                            app.cache.removeDownload(trackId: track.id)
-                                            app.library.toast("已删除离线文件")
-                                        }
-                                    } else {
-                                        Button("离线下载", systemImage: "arrow.down.circle") {
-                                            app.cache.download(track: track)
-                                            app.library.toast("已开始离线下载")
-                                        }
-                                    }
+                                    TrackDownloadMenuButton(track: track)
                                 } label: {
                                     Image(systemName: "ellipsis")
                                         .font(.subheadline.weight(.semibold))

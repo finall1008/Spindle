@@ -70,15 +70,7 @@ struct TrackRowView: View {
                         .foregroundStyle(isCurrent ? Color.accentColor : .primary)
                         .lineLimit(1)
 
-                    if app.cache.isDownloaded(track.id) {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.secondary)
-                            .help("已离线下载")
-                    } else if app.cache.activeDownloads[track.id] != nil {
-                        ProgressView()
-                            .controlSize(.mini)
-                    }
+                    DownloadStatusBadge(status: app.cache.downloadStates[track.id])
                 }
 
                 Text(track.artistText.isEmpty ? "未知艺术家" : track.artistText)
@@ -166,20 +158,86 @@ struct TrackRowView: View {
                 app.editingTrack = track
             }
             Divider()
-            if app.cache.isDownloaded(track.id) {
-                Button("删除离线文件", systemImage: "trash") {
-                    app.cache.removeDownload(trackId: track.id)
-                }
-            } else {
-                Button("离线下载", systemImage: "arrow.down.circle") {
-                    app.cache.download(track: track)
-                }
-            }
+            TrackDownloadMenuButton(track: track)
             if let ctx = playlistContext {
                 Divider()
                 Button("从此歌单移除", systemImage: "minus.circle", role: .destructive) {
                     app.library.removeFromPlaylist(playlistId: ctx.playlistId, positions: IndexSet(integer: ctx.position))
                 }
+            }
+        }
+    }
+}
+
+struct DownloadStatusBadge: View {
+    let status: DownloadStatus?
+
+    var body: some View {
+        switch status {
+        case .done:
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .help("已离线下载")
+        case .running(let progress):
+            let clamped = min(max(progress, 0), 1)
+            let percent = Int((clamped * 100).rounded())
+            HStack(spacing: 3) {
+                ZStack {
+                    Circle()
+                        .stroke(Color.secondary.opacity(0.25), lineWidth: 1.5)
+                    Circle()
+                        .trim(from: 0, to: clamped)
+                        .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 10, height: 10)
+                Text("\(percent)%")
+                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .help("正在离线下载（\(percent)%）")
+        case .queued:
+            Image(systemName: "clock")
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .help("排队下载中")
+        case .failed(let msg):
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(.red)
+                .help("下载失败：\(msg)")
+        case nil:
+            EmptyView()
+        }
+    }
+}
+
+struct TrackDownloadMenuButton: View {
+    @Environment(AppModel.self) private var app
+    let track: Track
+
+    var body: some View {
+        switch app.cache.downloadStates[track.id] {
+        case .done:
+            Button("删除离线文件", systemImage: "trash", role: .destructive) {
+                app.cache.removeDownload(trackId: track.id)
+                app.library.toast("已删除离线文件")
+            }
+        case .queued, .running:
+            Button("取消下载", systemImage: "xmark.circle") {
+                app.cache.cancelDownload(trackId: track.id)
+                app.library.toast("已取消下载")
+            }
+        case .failed:
+            Button("重新下载", systemImage: "arrow.clockwise.circle") {
+                app.cache.retryDownload(track: track)
+                app.library.toast("已重新加入下载队列")
+            }
+        case nil:
+            Button("离线下载", systemImage: "arrow.down.circle") {
+                app.cache.download(track: track)
+                app.library.toast("已加入离线下载队列")
             }
         }
     }

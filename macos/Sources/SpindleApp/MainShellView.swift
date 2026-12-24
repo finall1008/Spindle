@@ -118,6 +118,9 @@ struct MainShellView: View {
         .sheet(item: $bindApp.renamingPlaylist) { pl in
             RenamePlaylistSheet(playlist: pl)
         }
+        .sheet(isPresented: $bindApp.showingEqualizerSheet) {
+            EqualizerSheetView()
+        }
         .alert(
             "删除歌单「\(deletingPlaylist?.name ?? "")」？",
             isPresented: Binding(

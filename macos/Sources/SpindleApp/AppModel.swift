@@ -76,6 +76,7 @@ public final class AppModel {
     public var creatingSmartPlaylist: Bool = false
     public var creatingPlaylistSheet: Bool = false
     public var renamingPlaylist: Playlist?
+    public var showingEqualizerSheet: Bool = false
 
     public var isLoggedIn: Bool {
         settings.session != nil
@@ -113,6 +114,7 @@ public final class AppModel {
 
         if settings.session != nil {
             sync.start()
+            cache.resumeDownloads()
         }
     }
 
@@ -121,6 +123,7 @@ public final class AppModel {
         client.session = session
         settings.session = session
         syncScheduler.start()
+        cache.resumeDownloads()
         _ = await library.sync(full: true)
     }
 

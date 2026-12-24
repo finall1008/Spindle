@@ -22,10 +22,40 @@ final class SpindleAppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct SpindleMacApp: App {
     @NSApplicationDelegateAdaptor(SpindleAppDelegate.self) private var delegate
+    @Environment(\.openWindow) private var openWindow
     @State private var app = AppModel()
 
+    private var menuBarTitle: String {
+        let raw: String
+        if let lyric = app.player.activeLyricLine?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !lyric.isEmpty {
+            raw = lyric
+        } else if let name = app.player.currentTrack?.name, !name.isEmpty {
+            raw = name
+        } else {
+            raw = "留声"
+        }
+        let limit = 28
+        if raw.count > limit {
+            return String(raw.prefix(limit)) + "…"
+        }
+        return raw
+    }
+
+    private func showMainWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = NSApp.windows.first(where: { $0.canBecomeMain && !$0.isSheet }) {
+            if window.isMiniaturized {
+                window.deminiaturize(nil)
+            }
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            openWindow(id: "main")
+        }
+    }
+
     var body: some Scene {
-        WindowGroup("留声 Spindle") {
+        WindowGroup("留声 Spindle", id: "main") {
             Group {
                 if app.isLoggedIn {
                     MainShellView()
@@ -88,6 +118,14 @@ struct SpindleMacApp: App {
                 }
                 .keyboardShortcut("p", modifiers: [.command, .option])
                 .disabled(app.player.currentTrack == nil)
+
+                Divider()
+
+                Button("均衡器…") {
+                    app.showingEqualizerSheet = true
+                }
+                .keyboardShortcut("e", modifiers: [.command])
+                .disabled(!app.isLoggedIn)
             }
 
             CommandMenu("音乐库") {
@@ -136,6 +174,54 @@ struct SpindleMacApp: App {
             SettingsView()
                 .environment(app)
                 .preferredColorScheme(app.preferredColorScheme)
+        }
+
+        MenuBarExtra(
+            isInserted: Binding(
+                get: { app.settings.menuBarLyricsEnabled },
+                set: { app.settings.menuBarLyricsEnabled = $0 }
+            )
+        ) {
+            if let track = app.player.currentTrack {
+                Text(track.name)
+                if !track.artistText.isEmpty {
+                    Text(track.artistText)
+                }
+            } else {
+                Text("未在播放")
+            }
+
+            Divider()
+
+            Button("上一首") {
+                app.player.previousTrack()
+            }
+            .disabled(app.player.currentTrack == nil)
+
+            Button(app.player.isPlaying ? "暂停" : "播放") {
+                app.player.togglePlayPause()
+            }
+            .disabled(app.player.currentTrack == nil)
+
+            Button("下一首") {
+                app.player.nextTrack()
+            }
+            .disabled(app.player.currentTrack == nil)
+
+            Divider()
+
+            Button("显示主窗口") {
+                showMainWindow()
+            }
+
+            Button("关闭菜单栏歌词") {
+                app.settings.menuBarLyricsEnabled = false
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "music.note")
+                Text(menuBarTitle)
+            }
         }
     }
 }

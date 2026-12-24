@@ -330,6 +330,24 @@ struct SettingsView: View {
                                 Text(q.label).tag(q)
                             }
                         }
+                        Picker("ReplayGain", selection: $settings.replayGainMode) {
+                            ForEach(ReplayGainMode.allCases) { mode in
+                                Text(mode.label).tag(mode)
+                            }
+                        }
+                        .onChange(of: app.settings.replayGainMode) { _, _ in
+                            app.player.applyReplayGain()
+                        }
+                        if app.settings.replayGainMode != .off {
+                            Picker("无标签时的增益", selection: $settings.replayGainFallbackDb) {
+                                ForEach([-12, -9, -6, -3, 0], id: \.self) { db in
+                                    Text("\(db) dB").tag(db)
+                                }
+                            }
+                            .onChange(of: app.settings.replayGainFallbackDb) { _, _ in
+                                app.player.applyReplayGain()
+                            }
+                        }
                         Toggle("向 Emby 上报播放记录与进度", isOn: $settings.reportPlayback)
                     }
                     Section("外观") {
@@ -339,12 +357,18 @@ struct SettingsView: View {
                             }
                         }
                         Toggle("动态背景", isOn: $settings.blurEnabled)
+                        Toggle("菜单栏显示实时歌词", isOn: $settings.menuBarLyricsEnabled)
                     }
                 }
                 .formStyle(.grouped)
             }
 
+            Tab("均衡器", systemImage: "slider.vertical.3") {
+                EqualizerView()
+            }
+
             Tab("存储与缓存", systemImage: "internaldrive") {
+                let dlStats = downloadQueueStats
                 Form {
                     Section("边听边存缓存") {
                         Picker("缓存上限", selection: $settings.cacheSizeMb) {
@@ -354,6 +378,9 @@ struct SettingsView: View {
                             Text("2 GB").tag(2048)
                             Text("5 GB").tag(5120)
                             Text("10 GB").tag(10240)
+                        }
+                        .onChange(of: app.settings.cacheSizeMb) { _, _ in
+                            app.cache.trimStreamCacheNow()
                         }
                         LabeledContent("当前流缓存占用", value: Formatters.bytes(app.cache.streamCacheBytes))
                         HStack {
@@ -369,17 +396,21 @@ struct SettingsView: View {
                     }
                     Section("离线下载") {
                         LabeledContent("已下载歌曲", value: "\(app.cache.downloadedIds.count) 首（\(Formatters.bytes(app.cache.downloadBytes))）")
+                        LabeledContent(
+                            "下载队列",
+                            value: "进行中 \(dlStats.running) · 排队中 \(dlStats.queued) · 失败 \(dlStats.failed)"
+                        )
                         Button("清空全部离线下载", role: .destructive) {
                             app.cache.clearAllDownloads()
                             app.library.toast("已清空全部离线下载")
                         }
-                        .disabled(app.cache.downloadedIds.isEmpty)
+                        .disabled(app.cache.downloadedIds.isEmpty && app.cache.downloadStates.isEmpty)
                     }
                 }
                 .formStyle(.grouped)
             }
         }
-        .frame(width: 540, height: 400)
+        .frame(width: 580, height: 520)
         .alert("确认退出登录？", isPresented: $confirmLogout) {
             Button("取消", role: .cancel) {}
             Button("退出登录", role: .destructive) {
@@ -388,5 +419,20 @@ struct SettingsView: View {
         } message: {
             Text("退出后将清除本地音乐库索引、播放队列与离线下载。")
         }
+    }
+
+    private var downloadQueueStats: (running: Int, queued: Int, failed: Int) {
+        var running = 0
+        var queued = 0
+        var failed = 0
+        for status in app.cache.downloadStates.values {
+            switch status {
+            case .running: running += 1
+            case .queued: queued += 1
+            case .failed: failed += 1
+            case .done: break
+            }
+        }
+        return (running, queued, failed)
     }
 }

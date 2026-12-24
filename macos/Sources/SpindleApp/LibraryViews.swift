@@ -133,11 +133,7 @@ struct SongsCollectionView: View {
                                         .fontWeight(isCur ? .semibold : .regular)
                                         .foregroundStyle(isCur ? Color.accentColor : .primary)
                                         .lineLimit(1)
-                                    if app.cache.isDownloaded(track.id) {
-                                        Image(systemName: "arrow.down.circle.fill")
-                                            .font(.system(size: 10))
-                                            .foregroundStyle(.secondary)
-                                    }
+                                    DownloadStatusBadge(status: app.cache.downloadStates[track.id])
                                 }
                                 if !track.codec.isEmpty {
                                     Text(track.audioSpecSummary)
@@ -239,11 +235,7 @@ struct SongsCollectionView: View {
                         }
                         Button("编辑元数据…", systemImage: "pencil") { app.editingTrack = track }
                         Divider()
-                        if app.cache.isDownloaded(track.id) {
-                            Button("删除离线文件", systemImage: "trash") { app.cache.removeDownload(trackId: track.id) }
-                        } else {
-                            Button("离线下载", systemImage: "arrow.down.circle") { app.cache.download(track: track) }
-                        }
+                        TrackDownloadMenuButton(track: track)
                     } else if selectedTracks.count > 1 {
                         Button("播放选中的 \(selectedTracks.count) 首", systemImage: "play.fill") {
                             app.player.play(tracks: selectedTracks, startIndex: 0)
@@ -651,9 +643,7 @@ struct AlbumDetailView: View {
             .alert("删除专辑离线下载？", isPresented: $confirmRemoveDownloads) {
                 Button("取消", role: .cancel) {}
                 Button("删除", role: .destructive) {
-                    for track in list {
-                        app.cache.removeDownload(trackId: track.id)
-                    }
+                    app.cache.removeDownloads(trackIds: list.map(\.id))
                     app.library.toast("已删除「\(album.name)」的离线下载")
                 }
             } message: {
@@ -801,50 +791,12 @@ struct SearchResultsView: View {
     @Environment(AppModel.self) private var app
     let query: String
 
-    private func tokenizedTerms(_ raw: String) -> [String] {
-        raw.split(whereSeparator: \.isWhitespace).map(String.init).filter { !$0.isEmpty }
-    }
-
-    private func matchesAllTerms(_ haystack: String, terms: [String]) -> Bool {
-        !terms.isEmpty && terms.allSatisfy { haystack.localizedCaseInsensitiveContains($0) }
-    }
-
-    private func hasCaseInsensitivePrefix(_ text: String, prefix: String) -> Bool {
-        guard !prefix.isEmpty else { return false }
-        return text.range(of: prefix, options: [.anchored, .caseInsensitive]) != nil
-    }
-
-    private func titlePrefixRank(_ name: String, fullQuery: String, firstTerm: String) -> Int {
-        if hasCaseInsensitivePrefix(name, prefix: fullQuery) { return 2 }
-        if hasCaseInsensitivePrefix(name, prefix: firstTerm) { return 1 }
-        return 0
-    }
-
     var body: some View {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let terms = tokenizedTerms(q)
-        let firstTerm = terms.first ?? ""
-
-        let matchedTracks: [Track] = terms.isEmpty ? [] : app.library.snapshot.tracks.values.filter {
-            matchesAllTerms("\($0.name) \($0.artistText) \($0.album) \($0.albumArtist) \($0.path)", terms: terms)
-        }.sorted { lhs, rhs in
-            let lr = titlePrefixRank(lhs.name, fullQuery: q, firstTerm: firstTerm)
-            let rr = titlePrefixRank(rhs.name, fullQuery: q, firstTerm: firstTerm)
-            if lr != rr { return lr > rr }
-            return TextOrder.isOrderedBefore(lhs.sortName, rhs.sortName)
-        }
-
-        let matchedAlbums: [Album] = terms.isEmpty ? [] : app.library.snapshot.albums.values.filter {
-            matchesAllTerms("\($0.name) \($0.albumArtist)", terms: terms)
-        }.sorted(by: .name)
-
-        let matchedArtists: [Artist] = terms.isEmpty ? [] : app.library.snapshot.artists.values.filter {
-            matchesAllTerms($0.name, terms: terms)
-        }.sorted { TextOrder.isOrderedBefore($0.sortName, $1.sortName) }
-
-        let matchedPlaylists: [Playlist] = terms.isEmpty ? [] : app.library.snapshot.playlists.filter {
-            matchesAllTerms($0.name, terms: terms)
-        }
+        let matchedTracks = app.library.snapshot.searchTracks(query: q)
+        let matchedAlbums = app.library.snapshot.searchAlbums(query: q)
+        let matchedArtists = app.library.snapshot.searchArtists(query: q)
+        let matchedPlaylists = app.library.snapshot.searchPlaylists(query: q)
 
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
