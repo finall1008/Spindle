@@ -21,6 +21,44 @@ private struct EmbyPlaylistRemote: PlaylistRemote {
     }
 }
 
+private struct LyricsLRUCache {
+    let capacity: Int
+    private var storage: [String: [LyricLine]] = [:]
+    private var order: [String] = []
+
+    init(capacity: Int) {
+        self.capacity = max(1, capacity)
+    }
+
+    var count: Int { storage.count }
+
+    mutating func get(_ key: String) -> [LyricLine]? {
+        guard let value = storage[key] else { return nil }
+        if let idx = order.firstIndex(of: key) {
+            order.remove(at: idx)
+            order.append(key)
+        }
+        return value
+    }
+
+    mutating func set(_ key: String, value: [LyricLine]) {
+        storage[key] = value
+        if let idx = order.firstIndex(of: key) {
+            order.remove(at: idx)
+        }
+        order.append(key)
+        while order.count > capacity {
+            let evicted = order.removeFirst()
+            storage.removeValue(forKey: evicted)
+        }
+    }
+
+    mutating func removeAll() {
+        storage.removeAll()
+        order.removeAll()
+    }
+}
+
 @MainActor
 @Observable
 public final class LibraryRepository {
@@ -29,10 +67,14 @@ public final class LibraryRepository {
     public private(set) var syncState: SyncState = .idle
     public var toastMessage: String?
 
+    public var cachedLyricsCount: Int { lyricsCache.count }
+
     private let client: EmbyClient
     private let dir: URL
     private let libraryFile: URL
     private let pendingFile: URL
+    private let lyricsFetcher: (@Sendable (Track) async throws -> [LyricLine]?)?
+    private var lyricsCache: LyricsLRUCache
     private var loaded = false
     private var isSyncing = false
     private var syncQueuedFull = false
@@ -41,11 +83,18 @@ public final class LibraryRepository {
     private var pushTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
 
-    public init(directory: URL, client: EmbyClient) {
+    public init(
+        directory: URL,
+        client: EmbyClient,
+        lyricsCacheCapacity: Int = 32,
+        lyricsFetcher: (@Sendable (Track) async throws -> [LyricLine]?)? = nil
+    ) {
         self.client = client
         self.dir = directory.appendingPathComponent("library", isDirectory: true)
         self.libraryFile = dir.appendingPathComponent("library.json")
         self.pendingFile = dir.appendingPathComponent("pending.json")
+        self.lyricsCache = LyricsLRUCache(capacity: lyricsCacheCapacity)
+        self.lyricsFetcher = lyricsFetcher
     }
 
     public func toast(_ msg: String) {
@@ -74,6 +123,7 @@ public final class LibraryRepository {
     public func clear() {
         snapshot = LibrarySnapshot()
         pending = PendingOps()
+        lyricsCache.removeAll()
         try? FileManager.default.removeItem(at: libraryFile)
         try? FileManager.default.removeItem(at: pendingFile)
     }
@@ -102,7 +152,7 @@ public final class LibraryRepository {
         }
     }
 
-    // MARK: - Query
+    // MARK: - Query & Search
 
     public func playlistTrackIds(playlistId: String) -> [String] {
         if let edit = pending.playlists[playlistId] {
@@ -114,6 +164,22 @@ public final class LibraryRepository {
     public func tracks(for ids: [String]) -> [Track] {
         let map = snapshot.tracks
         return ids.compactMap { map[$0] }
+    }
+
+    public func searchTracks(query: String, limit: Int = 200) -> [Track] {
+        snapshot.searchTracks(query: query, limit: limit)
+    }
+
+    public func searchAlbums(query: String, limit: Int = 30) -> [Album] {
+        snapshot.searchAlbums(query: query, limit: limit)
+    }
+
+    public func searchArtists(query: String, limit: Int = 20) -> [Artist] {
+        snapshot.searchArtists(query: query, limit: limit)
+    }
+
+    public func searchPlaylists(query: String) -> [Playlist] {
+        snapshot.searchPlaylists(query: query)
     }
 
     // MARK: - Sync
@@ -474,7 +540,20 @@ public final class LibraryRepository {
     }
 
     public func lyrics(for track: Track) async -> [LyricLine]? {
-        try? await client.fetchLyrics(track: track)
+        guard let streamIdx = track.lyricsStreamIndex else { return nil }
+        let key = "\(track.id):\(streamIdx)"
+        if let cached = lyricsCache.get(key) {
+            return cached
+        }
+        let loaded: [LyricLine]?
+        if let lyricsFetcher {
+            loaded = try? await lyricsFetcher(track)
+        } else {
+            loaded = try? await client.fetchLyrics(track: track)
+        }
+        guard let loaded else { return nil }
+        lyricsCache.set(key, value: loaded)
+        return loaded
     }
 
     public func instantMix(itemId: String) async throws -> [String] {
@@ -487,5 +566,109 @@ public final class LibraryRepository {
         t.lastPlayed = Int64(Date().timeIntervalSince1970 * 1000)
         snapshot.tracks[trackId] = t
         persistSnapshot()
+    }
+}
+
+// MARK: - Multi-word Search
+
+public extension LibrarySnapshot {
+    private static func tokenize(_ query: String) -> [String] {
+        query.split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+
+    private static func matchesAllTerms(_ terms: [String], in fields: [String]) -> Bool {
+        terms.allSatisfy { term in
+            fields.contains { $0.localizedCaseInsensitiveContains(term) }
+        }
+    }
+
+    private static func hasCaseInsensitivePrefix(_ text: String, _ prefix: String) -> Bool {
+        text.range(of: prefix, options: [.caseInsensitive, .anchored]) != nil
+    }
+
+    func searchTracks(query: String, limit: Int = 200) -> [Track] {
+        guard limit > 0 else { return [] }
+        let terms = Self.tokenize(query)
+        guard !terms.isEmpty else { return [] }
+
+        let firstTerm = terms[0]
+        let normalizedQuery = terms.joined(separator: " ")
+
+        func prefixRank(_ track: Track) -> Int {
+            if Self.hasCaseInsensitivePrefix(track.name, normalizedQuery) {
+                return 0
+            }
+            if Self.hasCaseInsensitivePrefix(track.name, firstTerm) {
+                return 1
+            }
+            return 2
+        }
+
+        let matched = tracks.values.filter { track in
+            Self.matchesAllTerms(terms, in: [
+                track.name,
+                track.artistText,
+                track.album,
+                track.albumArtist,
+                track.path,
+            ])
+        }
+
+        let sorted = matched.sorted { lhs, rhs in
+            let lr = prefixRank(lhs)
+            let rr = prefixRank(rhs)
+            if lr != rr { return lr < rr }
+            let cmp = TextOrder.compare(lhs.sortName, rhs.sortName)
+            if cmp != .orderedSame { return cmp == .orderedAscending }
+            return lhs.id < rhs.id
+        }
+        return Array(sorted.prefix(limit))
+    }
+
+    func searchAlbums(query: String, limit: Int = 30) -> [Album] {
+        guard limit > 0 else { return [] }
+        let terms = Self.tokenize(query)
+        guard !terms.isEmpty else { return [] }
+
+        let matched = albums.values.filter { album in
+            Self.matchesAllTerms(terms, in: [album.name, album.albumArtist])
+        }
+        let sorted = matched.sorted { lhs, rhs in
+            let cmp = TextOrder.compare(lhs.sortName, rhs.sortName)
+            if cmp != .orderedSame { return cmp == .orderedAscending }
+            return lhs.id < rhs.id
+        }
+        return Array(sorted.prefix(limit))
+    }
+
+    func searchArtists(query: String, limit: Int = 20) -> [Artist] {
+        guard limit > 0 else { return [] }
+        let terms = Self.tokenize(query)
+        guard !terms.isEmpty else { return [] }
+
+        let matched = artists.values.filter { artist in
+            Self.matchesAllTerms(terms, in: [artist.name])
+        }
+        let sorted = matched.sorted { lhs, rhs in
+            let cmp = TextOrder.compare(lhs.sortName, rhs.sortName)
+            if cmp != .orderedSame { return cmp == .orderedAscending }
+            return lhs.id < rhs.id
+        }
+        return Array(sorted.prefix(limit))
+    }
+
+    func searchPlaylists(query: String) -> [Playlist] {
+        let terms = Self.tokenize(query)
+        guard !terms.isEmpty else { return [] }
+
+        return playlists
+            .filter { playlist in
+                Self.matchesAllTerms(terms, in: [playlist.name])
+            }
+            .sorted { lhs, rhs in
+                let cmp = TextOrder.compare(lhs.name, rhs.name)
+                if cmp != .orderedSame { return cmp == .orderedAscending }
+                return lhs.id < rhs.id
+            }
     }
 }

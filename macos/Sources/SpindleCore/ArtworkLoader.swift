@@ -2,16 +2,38 @@ import AppKit
 import CryptoKit
 import Foundation
 
+private struct ArtworkLoadResult: @unchecked Sendable {
+    let image: NSImage
+    let writtenBytes: Int64
+}
+
 /// 封面二级缓存 + 多色氛围调色板提取（用于 macOS 26/27 MeshGradient 封面流光背景）。
 @MainActor
 public final class ArtworkLoader {
+    public static let defaultMaxDiskCacheBytes: Int64 = 300 * 1024 * 1024
+
+    public let maxDiskCacheBytes: Int64
+    public var diskCacheDirectory: URL { cacheDir }
+
     private let memory = NSCache<NSString, NSImage>()
     private let paletteCache = NSCache<NSString, NSArray>()
     private let cacheDir: URL
+    private let session: URLSession
     private var inFlight: [String: Task<NSImage?, Never>] = [:]
+    private var writesSinceLastTrim: Int = 0
+    private var writtenBytesSinceLastTrim: Int64 = 0
 
-    public init(directory: URL) {
+    private static let trimWriteCountThreshold = 16
+    private static let trimWrittenBytesThreshold: Int64 = 8 * 1024 * 1024
+
+    public init(
+        directory: URL,
+        maxDiskCacheBytes: Int64 = ArtworkLoader.defaultMaxDiskCacheBytes,
+        session: URLSession = .shared
+    ) {
+        self.maxDiskCacheBytes = max(0, maxDiskCacheBytes)
         self.cacheDir = directory.appendingPathComponent("artwork-cache", isDirectory: true)
+        self.session = session
         memory.countLimit = 400
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
     }
@@ -30,22 +52,30 @@ public final class ArtworkLoader {
         }
 
         let file = diskFile(for: key)
-        let task = Task<NSImage?, Never> {
-            let loaded: NSImage? = await Task.detached(priority: .utility) {
+        let urlSession = session
+        let task = Task<NSImage?, Never> { [weak self] in
+            let result: ArtworkLoadResult? = await Task.detached(priority: .utility) {
                 if let data = try? Data(contentsOf: file), let img = NSImage(data: data) {
-                    return img
+                    try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+                    return ArtworkLoadResult(image: img, writtenBytes: 0)
                 }
                 do {
-                    let (data, resp) = try await URLSession.shared.data(from: url)
+                    let (data, resp) = try await urlSession.data(from: url)
                     guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                           let img = NSImage(data: data) else { return nil }
+                    try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try? data.write(to: file, options: .atomic)
-                    return img
+                    return ArtworkLoadResult(image: img, writtenBytes: Int64(data.count))
                 } catch {
                     return nil
                 }
             }.value
-            return loaded
+
+            guard let result else { return nil }
+            if result.writtenBytes > 0 {
+                self?.recordDiskWrite(bytes: result.writtenBytes)
+            }
+            return result.image
         }
         inFlight[key] = task
         let img = await task.value
@@ -54,6 +84,14 @@ public final class ArtworkLoader {
             memory.setObject(img, forKey: key as NSString)
         }
         return img
+    }
+
+    /// 按 LRU（contentModificationDate 从旧到新）裁剪封面磁盘缓存，直至总大小 <= maxBytes。
+    public func trimDiskCache(maxBytes: Int64? = nil) {
+        let limit = max(0, maxBytes ?? maxDiskCacheBytes)
+        writesSinceLastTrim = 0
+        writtenBytesSinceLastTrim = 0
+        Self.performTrimDiskCache(in: cacheDir, maxBytes: limit)
     }
 
     /// 提取 4 个象限代表色（按饱和度与明度加权），供 3×3 MeshGradient 使用。
@@ -74,8 +112,28 @@ public final class ArtworkLoader {
     public func clearCache() {
         memory.removeAllObjects()
         paletteCache.removeAllObjects()
+        writesSinceLastTrim = 0
+        writtenBytesSinceLastTrim = 0
         if let files = try? FileManager.default.contentsOfDirectory(at: cacheDir, includingPropertiesForKeys: nil) {
             for f in files { try? FileManager.default.removeItem(at: f) }
+        }
+    }
+
+    private func recordDiskWrite(bytes: Int64) {
+        writesSinceLastTrim += 1
+        writtenBytesSinceLastTrim += bytes
+        let shouldTrim = maxDiskCacheBytes == 0
+            || writesSinceLastTrim >= Self.trimWriteCountThreshold
+            || writtenBytesSinceLastTrim >= Self.trimWrittenBytesThreshold
+            || writtenBytesSinceLastTrim >= maxDiskCacheBytes
+        guard shouldTrim else { return }
+
+        writesSinceLastTrim = 0
+        writtenBytesSinceLastTrim = 0
+        let folder = cacheDir
+        let limit = maxDiskCacheBytes
+        Task.detached(priority: .background) {
+            Self.performTrimDiskCache(in: folder, maxBytes: limit)
         }
     }
 
@@ -83,6 +141,49 @@ public final class ArtworkLoader {
         let digest = SHA256.hash(data: Data(key.utf8))
         let hex = digest.map { String(format: "%02x", $0) }.joined()
         return cacheDir.appendingPathComponent("\(hex).img")
+    }
+
+    private nonisolated static func performTrimDiskCache(in dir: URL, maxBytes: Int64) {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
+        ) else { return }
+
+        if maxBytes <= 0 {
+            for f in files {
+                try? fm.removeItem(at: f)
+            }
+            return
+        }
+
+        struct Entry {
+            let url: URL
+            let size: Int64
+            let date: Date
+        }
+
+        var entries: [Entry] = []
+        var total: Int64 = 0
+        for f in files {
+            let vals = try? f.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey])
+            if vals?.isRegularFile == false { continue }
+            let sz = Int64(vals?.fileSize ?? 0)
+            let dt = vals?.contentModificationDate ?? .distantPast
+            entries.append(Entry(url: f, size: sz, date: dt))
+            total += sz
+        }
+
+        guard total > maxBytes else { return }
+        entries.sort {
+            if $0.date != $1.date { return $0.date < $1.date }
+            return $0.url.lastPathComponent < $1.url.lastPathComponent
+        }
+        for entry in entries {
+            if total <= maxBytes { break }
+            try? fm.removeItem(at: entry.url)
+            total -= entry.size
+        }
     }
 
     private static func extractPalette(from image: NSImage) -> [NSColor] {
