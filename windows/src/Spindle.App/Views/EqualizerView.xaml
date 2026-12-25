@@ -1,0 +1,214 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Spindle.App.Views.EqualizerView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Spindle.App.Controls"
+    xmlns:toolkit="using:CommunityToolkit.WinUI.Controls">
+
+    <StackPanel Spacing="12">
+        <!-- Header Card -->
+        <Border
+            CornerRadius="8"
+            Padding="16,12"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock
+                        Text="启用全局均衡器"
+                        FontSize="14"
+                        FontWeight="SemiBold" />
+                    <TextBlock
+                        x:Name="StatusText"
+                        Text="已关闭，音频将直通输出"
+                        FontSize="12"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+
+                <Button
+                    x:Name="ResetButton"
+                    Grid.Column="1"
+                    Content="重置"
+                    VerticalAlignment="Center"
+                    Click="OnResetClick" />
+
+                <ToggleSwitch
+                    x:Name="EnableToggle"
+                    Grid.Column="2"
+                    OnContent=""
+                    OffContent=""
+                    MinWidth="0"
+                    VerticalAlignment="Center"
+                    Toggled="OnEnableToggled" />
+            </Grid>
+        </Border>
+
+        <!-- Presets Card -->
+        <Border
+            CornerRadius="8"
+            Padding="16,12"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1">
+            <StackPanel Spacing="10">
+                <TextBlock
+                    Text="预设"
+                    FontSize="12"
+                    FontWeight="SemiBold"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <toolkit:WrapPanel
+                    x:Name="PresetsPanel"
+                    HorizontalSpacing="8"
+                    VerticalSpacing="8" />
+            </StackPanel>
+        </Border>
+
+        <!-- Frequency Response Graph Card -->
+        <Border
+            CornerRadius="8"
+            Padding="16,12"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1">
+            <StackPanel Spacing="8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock
+                        Grid.Column="0"
+                        Text="频率响应"
+                        FontSize="13.5"
+                        FontWeight="SemiBold"
+                        VerticalAlignment="Center" />
+
+                    <TextBlock
+                        x:Name="GraphHintText"
+                        Grid.Column="1"
+                        Text="拖拽频点调节增益（0.5 dB 步进）"
+                        FontSize="12"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        VerticalAlignment="Center" />
+
+                    <Border
+                        x:Name="ActiveBandBadge"
+                        Grid.Column="1"
+                        CornerRadius="12"
+                        Padding="10,3"
+                        Visibility="Collapsed"
+                        VerticalAlignment="Center">
+                        <TextBlock
+                            x:Name="ActiveBandBadgeText"
+                            FontSize="12"
+                            FontWeight="SemiBold"
+                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                    </Border>
+                </Grid>
+
+                <Grid Height="180" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="30" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Y-Axis Labels (+12 / +6 / 0 / -6 / -12) -->
+                    <Grid Grid.Column="0" Padding="0,6">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Text="+12" FontSize="10.5" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock Grid.Row="2" Text="+6" FontSize="10.5" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock Grid.Row="4" Text="0" FontSize="10.5" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock Grid.Row="6" Text="-6" FontSize="10.5" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock Grid.Row="8" Text="-12" FontSize="10.5" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </Grid>
+
+                    <!-- Win2D Interactive 10-Band Graph -->
+                    <controls:EqualizerGraphControl
+                        x:Name="EqGraph"
+                        Grid.Column="1"
+                        Height="180" />
+                </Grid>
+
+                <!-- X-Axis 10 Frequency Labels -->
+                <Grid x:Name="FreqLabelsGrid" Margin="38,2,0,0" />
+            </StackPanel>
+        </Border>
+
+        <!-- Preamp Card -->
+        <Border
+            CornerRadius="8"
+            Padding="16,12"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1">
+            <StackPanel Spacing="6">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock
+                        Grid.Column="0"
+                        Text="全局增益（前级）"
+                        FontSize="13.5"
+                        FontWeight="SemiBold"
+                        VerticalAlignment="Center" />
+
+                    <Border
+                        x:Name="PreampBadge"
+                        Grid.Column="1"
+                        CornerRadius="12"
+                        Padding="10,3"
+                        VerticalAlignment="Center">
+                        <TextBlock
+                            x:Name="PreampBadgeText"
+                            Text="0.0 dB"
+                            FontSize="12"
+                            FontWeight="SemiBold" />
+                    </Border>
+                </Grid>
+
+                <Slider
+                    x:Name="PreampSlider"
+                    Minimum="-12"
+                    Maximum="12"
+                    StepFrequency="0.5"
+                    TickFrequency="6"
+                    TickPlacement="None"
+                    IsThumbToolTipEnabled="False"
+                    ValueChanged="OnPreampValueChanged" />
+
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="-12 dB" FontSize="10.5" HorizontalAlignment="Left" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Grid.Column="1" Text="0 dB" FontSize="10.5" HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Grid.Column="2" Text="+12 dB" FontSize="10.5" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Grid>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

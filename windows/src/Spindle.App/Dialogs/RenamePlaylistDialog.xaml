@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContentDialog
+    x:Class="Spindle.App.Dialogs.RenamePlaylistDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Style="{ThemeResource DefaultContentDialogStyle}"
+    Title="重命名歌单"
+    PrimaryButtonText="保存"
+    CloseButtonText="取消"
+    DefaultButton="Primary"
+    PrimaryButtonClick="OnPrimaryButtonClick">
+
+    <StackPanel Width="340" Spacing="8">
+        <TextBox
+            x:Name="NameBox"
+            PlaceholderText="新名称"
+            TextChanged="OnNameTextChanged" />
+    </StackPanel>
+</ContentDialog>

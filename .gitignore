@@ -11,3 +11,12 @@ signing/
 macos/.build/
 macos/.swiftpm/
 macos/dist/
+windows/**/bin/
+windows/**/obj/
+windows/dist/
+windows/native/
+windows/.vs/
+windows/AppPackages/
+windows/BundleArtifacts/
+windows/*.pfx
+windows/*.snk

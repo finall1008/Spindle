@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContentDialog
+    x:Class="Spindle.App.Dialogs.AddToPlaylistDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Spindle.App.Controls"
+    xmlns:dialogs="using:Spindle.App.Dialogs"
+    Style="{ThemeResource DefaultContentDialogStyle}"
+    CloseButtonText="关闭"
+    DefaultButton="Close">
+
+    <ContentDialog.Resources>
+        <x:Double x:Key="ContentDialogMaxWidth">480</x:Double>
+    </ContentDialog.Resources>
+
+    <StackPanel Width="420" Spacing="12">
+        <!-- Create New Playlist & Add Row -->
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <TextBox
+                x:Name="NewNameBox"
+                Grid.Column="0"
+                PlaceholderText="或输入新歌单名称…"
+                TextChanged="OnNewNameTextChanged"
+                KeyDown="OnNewNameKeyDown" />
+
+            <Button
+                x:Name="CreateAndAddButton"
+                Grid.Column="1"
+                Content="新建并加入"
+                Style="{StaticResource AccentButtonStyle}"
+                IsEnabled="False"
+                Click="OnCreateAndAddClick" />
+        </Grid>
+
+        <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+        <!-- Existing Playlists List -->
+        <Grid>
+            <ListView
+                x:Name="PlaylistsListView"
+                SelectionMode="None"
+                IsItemClickEnabled="True"
+                MinHeight="180"
+                MaxHeight="300"
+                ItemClick="OnPlaylistItemClick">
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Padding" Value="4,2" />
+                        <Setter Property="Margin" Value="0,1" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="dialogs:PlaylistPickerItem">
+                        <Border
+                            CornerRadius="8"
+                            Padding="10,8"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <controls:PlaylistMosaicArtwork
+                                    Grid.Column="0"
+                                    Tracks="{x:Bind Tracks}"
+                                    Size="42"
+                                    CornerRadiusValue="8" />
+
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock
+                                        Text="{x:Bind Name}"
+                                        FontSize="14"
+                                        FontWeight="Medium"
+                                        TextTrimming="CharacterEllipsis"
+                                        MaxLines="1" />
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <TextBlock
+                                            Text="{x:Bind CountText}"
+                                            FontSize="12"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock
+                                            Text="· 已包含这首歌"
+                                            FontSize="12"
+                                            FontWeight="Medium"
+                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                            Visibility="{x:Bind AlreadyContainsVisibility}" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <FontIcon
+                                    Grid.Column="2"
+                                    Glyph="&#xE710;"
+                                    FontSize="14"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+
+            <TextBlock
+                x:Name="EmptyHintText"
+                Text="暂无歌单，可在上方直接新建"
+                FontSize="13"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Visibility="Collapsed" />
+        </Grid>
+    </StackPanel>
+</ContentDialog>

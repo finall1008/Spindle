@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Spindle.App.Controls.PlaylistMosaicArtwork"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Spindle.App.Controls">
+    <Border
+        x:Name="ClipBorder"
+        CornerRadius="12"
+        BorderThickness="0.75"
+        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}">
+        <Grid>
+            <controls:ArtworkView
+                x:Name="SingleArt"
+                CornerRadiusValue="0"
+                PlaceholderGlyph="&#xE90B;" />
+            <Grid x:Name="MosaicGrid" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <controls:ArtworkView x:Name="Art0" Grid.Row="0" Grid.Column="0" CornerRadiusValue="0" RequestSize="256" />
+                <controls:ArtworkView x:Name="Art1" Grid.Row="0" Grid.Column="1" CornerRadiusValue="0" RequestSize="256" />
+                <controls:ArtworkView x:Name="Art2" Grid.Row="1" Grid.Column="0" CornerRadiusValue="0" RequestSize="256" />
+                <controls:ArtworkView x:Name="Art3" Grid.Row="1" Grid.Column="1" CornerRadiusValue="0" RequestSize="256" />
+            </Grid>
+        </Grid>
+    </Border>
+</UserControl>

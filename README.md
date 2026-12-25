@@ -1,6 +1,6 @@
 # 留声 Spindle
 
-一个连接 Emby 的音乐播放器：Android 端采用 HyperOS 风格，macOS 端（见 [macos/](macos/)）使用原生 SwiftUI（macOS 26+）实现。
+一个连接 Emby 的音乐播放器：Android 端采用 HyperOS 风格，macOS 端（见 [macos/](macos/)）使用原生 SwiftUI（macOS 26+）实现，Windows 端（见 [windows/](windows/)）使用原生 WinUI 3（Windows 10/11）实现。
 
 ## 功能
 
@@ -37,3 +37,11 @@
 ## 许可
 
 GPL-3.0。界面组件 `TeakUI` 来自 [bdFun](https://github.com/QxTeak/bdFun)（GPL-3.0），并依赖 [Miuix](https://github.com/miuix-kotlin-multiplatform/miuix)（Apache-2.0）；来源与改动见 `TeakUI/README.md`。
+
+## Code Signing Policy (Windows)
+
+Free code signing for Windows releases provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **Maintainers & Reviewers**: Repository maintainers (`finall1008`) review source code changes and approve release signing requests.
+- **Build Environment**: Signed Windows release binaries are built exclusively on GitHub-hosted Actions runners from public source commits in this repository (see [`.github/workflows/release-windows.yml`](.github/workflows/release-windows.yml)).
+- **Privacy**: This application communicates only with the user-configured Emby server. It does not collect telemetry, analytics, or personal data.

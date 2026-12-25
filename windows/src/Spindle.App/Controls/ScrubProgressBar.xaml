@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Spindle.App.Controls.ScrubProgressBar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Height="16"
+    MinHeight="14"
+    HorizontalAlignment="Stretch"
+    VerticalAlignment="Center">
+
+    <Grid
+        x:Name="RootGrid"
+        Background="Transparent"
+        PointerEntered="OnRootPointerEntered"
+        PointerExited="OnRootPointerExited"
+        PointerPressed="OnRootPointerPressed"
+        PointerMoved="OnRootPointerMoved"
+        PointerReleased="OnRootPointerReleased"
+        PointerCanceled="OnRootPointerCanceled"
+        PointerCaptureLost="OnRootPointerCaptureLost"
+        SizeChanged="OnRootSizeChanged">
+
+        <!-- Background Track -->
+        <Border
+            x:Name="TrackBorder"
+            Height="3.5"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Center"
+            CornerRadius="2.5"
+            IsHitTestVisible="False" />
+
+        <!-- Active Fill Track -->
+        <Border
+            x:Name="FillBorder"
+            Width="0"
+            Height="3.5"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Center"
+            CornerRadius="2.5"
+            IsHitTestVisible="False" />
+
+        <!-- Circular Thumb (appears on hover / drag) -->
+        <Grid
+            x:Name="ThumbContainer"
+            Width="10"
+            Height="10"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Center"
+            Opacity="0"
+            RenderTransformOrigin="0.5,0.5"
+            IsHitTestVisible="False">
+            <Grid.RenderTransform>
+                <CompositeTransform
+                    x:Name="ThumbTransform"
+                    ScaleX="0.5"
+                    ScaleY="0.5"
+                    TranslateX="0" />
+            </Grid.RenderTransform>
+
+            <!-- Soft shadow halo -->
+            <Ellipse
+                Width="12"
+                Height="12"
+                Margin="-1,0,-1,-2"
+                Fill="#30000000" />
+
+            <!-- Crisp white knob with accent/contrast border -->
+            <Ellipse
+                x:Name="ThumbEllipse"
+                Width="10"
+                Height="10"
+                Fill="White"
+                StrokeThickness="1" />
+        </Grid>
+    </Grid>
+</UserControl>

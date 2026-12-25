@@ -1,0 +1,24 @@
+# .NET / Visual Studio
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.cache
+*.log
+TestResults/
+AppPackages/
+BundleArtifacts/
+
+# Downloaded native binaries (fetched by scripts/fetch-libmpv.ps1)
+native/win-x64/*.dll
+native/win-x64/*.lib
+native/win-x64/*.def
+native/win-x64/*.exe
+native/win-x64/include/
+native/downloads/
+
+# Local signing certs & build output
+dist/
+*.pfx
+*.cer

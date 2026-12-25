@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Spindle.App.Controls.AlbumCardView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Spindle.App.Controls">
+    <StackPanel
+        x:Name="CardRoot"
+        Spacing="8"
+        Background="Transparent"
+        PointerEntered="OnPointerEntered"
+        PointerExited="OnPointerExited"
+        Tapped="OnCardTapped"
+        RightTapped="OnRightTapped">
+        <Grid x:Name="ArtContainer">
+            <controls:ArtworkView
+                x:Name="Art"
+                CornerRadiusValue="12"
+                RequestSize="384"
+                PlaceholderGlyph="&#xE93C;" />
+            <Button
+                x:Name="PlayOverlayBtn"
+                Visibility="Collapsed"
+                Click="OnPlayClick"
+                Width="38"
+                Height="38"
+                Padding="0"
+                CornerRadius="19"
+                Style="{StaticResource AccentButtonStyle}"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Bottom"
+                Margin="0,0,10,10">
+                <FontIcon Glyph="&#xE768;" FontSize="14" />
+            </Button>
+        </Grid>
+
+        <StackPanel Spacing="2">
+            <TextBlock
+                x:Name="NameText"
+                FontSize="13.5"
+                FontWeight="SemiBold"
+                TextTrimming="CharacterEllipsis"
+                MaxLines="1" />
+            <TextBlock
+                x:Name="SubtitleText"
+                FontSize="12"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                TextTrimming="CharacterEllipsis"
+                MaxLines="1" />
+        </StackPanel>
+    </StackPanel>
+</UserControl>

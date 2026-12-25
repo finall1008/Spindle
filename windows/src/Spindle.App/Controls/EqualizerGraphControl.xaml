@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Spindle.App.Controls.EqualizerGraphControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:canvas="using:Microsoft.Graphics.Canvas.UI.Xaml"
+    MinHeight="120"
+    HorizontalAlignment="Stretch"
+    VerticalAlignment="Stretch">
+
+    <Grid
+        x:Name="RootGrid"
+        Background="Transparent"
+        PointerPressed="OnRootPointerPressed"
+        PointerMoved="OnRootPointerMoved"
+        PointerReleased="OnRootPointerReleased"
+        PointerCanceled="OnRootPointerCanceled"
+        PointerCaptureLost="OnRootPointerCaptureLost"
+        PointerExited="OnRootPointerExited">
+
+        <canvas:CanvasControl
+            x:Name="GraphCanvas"
+            IsHitTestVisible="False" />
+    </Grid>
+</UserControl>

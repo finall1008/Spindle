@@ -1,0 +1,355 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Spindle.App.Controls.BottomPlayerBar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Spindle.App.Controls"
+    SizeChanged="OnControlSizeChanged">
+    <Grid x:Name="OuterContainer" Padding="12,4,12,10">
+        <Border
+            x:Name="FloatingBarBorder"
+            CornerRadius="16"
+            Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            Padding="10,7,12,7"
+            Translation="0,0,16">
+            <Border.Shadow>
+                <ThemeShadow />
+            </Border.Shadow>
+
+            <Grid x:Name="BarGrid" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="LeftColumn" Width="*" />
+                    <ColumnDefinition x:Name="CenterColumn" Width="1.45*" />
+                    <ColumnDefinition x:Name="RightColumn" Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Left cluster: Artwork + Track Info + Favorite (left-aligned inside symmetric 1* column) -->
+                <Border
+                    x:Name="TrackCard"
+                    Grid.Column="0"
+                    HorizontalAlignment="Left"
+                    CornerRadius="10"
+                    Padding="4,3,6,3"
+                    Background="Transparent"
+                    PointerEntered="OnTrackCardPointerEntered"
+                    PointerExited="OnTrackCardPointerExited"
+                    Tapped="OnTrackCardTapped">
+                    <Grid x:Name="LeftClusterPanel" ColumnSpacing="9" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <controls:ArtworkView
+                            x:Name="TrackArtwork"
+                            Grid.Column="0"
+                            Size="38"
+                            CornerRadiusValue="8"
+                            RequestSize="192" />
+
+                        <StackPanel
+                            x:Name="TrackInfoStack"
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Spacing="1"
+                            MaxWidth="184">
+                            <TextBlock
+                                x:Name="TrackTitleText"
+                                Text="留声 Spindle"
+                                FontSize="13"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextTrimming="CharacterEllipsis"
+                                MaxLines="1" />
+                            <TextBlock
+                                x:Name="TrackSubtitleText"
+                                Text="未在播放"
+                                FontSize="11"
+                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                TextTrimming="CharacterEllipsis"
+                                MaxLines="1" />
+                        </StackPanel>
+
+                        <Button
+                            x:Name="FavoriteButton"
+                            Grid.Column="2"
+                            Click="OnFavoriteClick"
+                            Tapped="OnFavoriteButtonTapped"
+                            Padding="0"
+                            Width="28"
+                            Height="28"
+                            CornerRadius="14"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            VerticalAlignment="Center"
+                            Visibility="Collapsed"
+                            ToolTipService.ToolTip="我喜欢">
+                            <FontIcon x:Name="FavoriteIcon" Glyph="&#xEB51;" FontSize="13" />
+                        </Button>
+                    </Grid>
+                </Border>
+
+                <!-- Center cluster: Transport controls + ScrubProgressBar -->
+                <StackPanel
+                    x:Name="CenterClusterPanel"
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    HorizontalAlignment="Stretch"
+                    MaxWidth="460"
+                    Spacing="3">
+                    <StackPanel
+                        x:Name="TransportButtonsPanel"
+                        Orientation="Horizontal"
+                        HorizontalAlignment="Center"
+                        Spacing="10">
+                        <Button
+                            x:Name="ShuffleButton"
+                            Click="OnShuffleClick"
+                            Padding="0"
+                            Width="28"
+                            Height="26"
+                            CornerRadius="6"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            ToolTipService.ToolTip="随机播放">
+                            <FontIcon x:Name="ShuffleIcon" Glyph="&#xE8B1;" FontSize="12.5" />
+                        </Button>
+
+                        <Button
+                            x:Name="PreviousButton"
+                            Click="OnPreviousClick"
+                            Padding="0"
+                            Width="28"
+                            Height="26"
+                            CornerRadius="6"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            ToolTipService.ToolTip="上一首">
+                            <FontIcon Glyph="&#xE892;" FontSize="13.5" />
+                        </Button>
+
+                        <Button
+                            x:Name="PlayPauseButton"
+                            Click="OnPlayPauseClick"
+                            Padding="0"
+                            Width="34"
+                            Height="28"
+                            CornerRadius="14"
+                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                            BorderThickness="0"
+                            ToolTipService.ToolTip="播放 / 暂停">
+                            <Grid>
+                                <ProgressRing
+                                    x:Name="BufferingRing"
+                                    Width="15"
+                                    Height="15"
+                                    IsActive="False"
+                                    Visibility="Collapsed" />
+                                <FontIcon
+                                    x:Name="PlayPauseIcon"
+                                    Glyph="&#xE768;"
+                                    FontSize="15"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center" />
+                            </Grid>
+                        </Button>
+
+                        <Button
+                            x:Name="NextButton"
+                            Click="OnNextClick"
+                            Padding="0"
+                            Width="28"
+                            Height="26"
+                            CornerRadius="6"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            ToolTipService.ToolTip="下一首">
+                            <FontIcon Glyph="&#xE893;" FontSize="13.5" />
+                        </Button>
+
+                        <Button
+                            x:Name="RepeatButton"
+                            Click="OnRepeatClick"
+                            Padding="0"
+                            Width="28"
+                            Height="26"
+                            CornerRadius="6"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            ToolTipService.ToolTip="不循环">
+                            <FontIcon x:Name="RepeatIcon" Glyph="&#xE8EE;" FontSize="12.5" />
+                        </Button>
+                    </StackPanel>
+
+                    <Grid x:Name="ProgressRowGrid" ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock
+                            x:Name="ElapsedTimeText"
+                            Grid.Column="0"
+                            Text="0:00"
+                            FontSize="10.5"
+                            Typography.NumeralAlignment="Tabular"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            TextAlignment="Right"
+                            MinWidth="34"
+                            VerticalAlignment="Center" />
+
+                        <controls:ScrubProgressBar
+                            x:Name="ScrubBar"
+                            Grid.Column="1"
+                            MinWidth="64"
+                            VerticalAlignment="Center"
+                            ScrubChanged="OnScrubChanged"
+                            ScrubCompleted="OnScrubCompleted" />
+
+                        <TextBlock
+                            x:Name="DurationTimeText"
+                            Grid.Column="2"
+                            Text="0:00"
+                            FontSize="10.5"
+                            Typography.NumeralAlignment="Tabular"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            TextAlignment="Left"
+                            MinWidth="34"
+                            VerticalAlignment="Center" />
+                    </Grid>
+                </StackPanel>
+
+                <!-- Right cluster: Speed/EQ/SleepTimer + Volume + Lyrics + Queue -->
+                <StackPanel
+                    x:Name="RightClusterPanel"
+                    Grid.Column="2"
+                    Orientation="Horizontal"
+                    Spacing="4"
+                    VerticalAlignment="Center">
+                    <Button
+                        x:Name="SpeedTimerButton"
+                        Padding="0"
+                        Width="30"
+                        Height="30"
+                        CornerRadius="8"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        ToolTipService.ToolTip="均衡器、播放倍速与定时停止">
+                        <Button.Flyout>
+                            <MenuFlyout x:Name="SpeedTimerFlyout" Opening="OnSpeedTimerFlyoutOpening" />
+                        </Button.Flyout>
+                        <FontIcon x:Name="SpeedTimerIcon" Glyph="&#xEC4A;" FontSize="13.5" />
+                    </Button>
+
+                    <!-- Wide inline volume -->
+                    <StackPanel
+                        x:Name="WideVolumePanel"
+                        Orientation="Horizontal"
+                        Spacing="4"
+                        VerticalAlignment="Center"
+                        Margin="2,0">
+                        <Button
+                            x:Name="MuteToggleButton"
+                            Click="OnMuteToggleClick"
+                            Padding="0"
+                            Width="26"
+                            Height="26"
+                            CornerRadius="6"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            ToolTipService.ToolTip="静音 / 取消静音">
+                            <FontIcon x:Name="WideVolumeIcon" Glyph="&#xE995;" FontSize="12.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Button>
+                        <Slider
+                            x:Name="WideVolumeSlider"
+                            Width="72"
+                            Minimum="0"
+                            Maximum="100"
+                            StepFrequency="1"
+                            VerticalAlignment="Center"
+                            IsThumbToolTipEnabled="False"
+                            ValueChanged="OnVolumeSliderValueChanged" />
+                    </StackPanel>
+
+                    <!-- Compact flyout volume -->
+                    <Button
+                        x:Name="CompactVolumeButton"
+                        Padding="0"
+                        Width="30"
+                        Height="30"
+                        CornerRadius="8"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Visibility="Collapsed"
+                        ToolTipService.ToolTip="调节音量">
+                        <Button.Flyout>
+                            <Flyout Placement="Top">
+                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <Button
+                                        Click="OnMuteToggleClick"
+                                        Padding="0"
+                                        Width="26"
+                                        Height="26"
+                                        CornerRadius="6"
+                                        Background="Transparent"
+                                        BorderThickness="0">
+                                        <FontIcon x:Name="FlyoutVolumeIcon" Glyph="&#xE995;" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </Button>
+                                    <Slider
+                                        x:Name="FlyoutVolumeSlider"
+                                        Width="124"
+                                        Minimum="0"
+                                        Maximum="100"
+                                        StepFrequency="1"
+                                        VerticalAlignment="Center"
+                                        IsThumbToolTipEnabled="False"
+                                        ValueChanged="OnVolumeSliderValueChanged" />
+                                    <TextBlock
+                                        x:Name="FlyoutVolumePercentText"
+                                        Text="85%"
+                                        FontSize="12"
+                                        Typography.NumeralAlignment="Tabular"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Width="36"
+                                        TextAlignment="Right"
+                                        VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                        <FontIcon x:Name="CompactVolumeIcon" Glyph="&#xE995;" FontSize="13.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </Button>
+
+                    <Button
+                        x:Name="LyricsInspectorButton"
+                        Click="OnLyricsInspectorClick"
+                        Padding="0"
+                        Width="30"
+                        Height="30"
+                        CornerRadius="8"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        ToolTipService.ToolTip="歌词面板">
+                        <FontIcon x:Name="LyricsInspectorIcon" Glyph="&#xE90A;" FontSize="13.5" />
+                    </Button>
+
+                    <Button
+                        x:Name="QueueInspectorButton"
+                        Click="OnQueueInspectorClick"
+                        Padding="0"
+                        Width="30"
+                        Height="30"
+                        CornerRadius="8"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        ToolTipService.ToolTip="播放队列">
+                        <FontIcon x:Name="QueueInspectorIcon" Glyph="&#xE8FD;" FontSize="13.5" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

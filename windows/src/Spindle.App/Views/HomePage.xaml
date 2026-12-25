@@ -1,0 +1,225 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Spindle.App.Views.HomePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Spindle.App.Controls"
+    xmlns:views="using:Spindle.App.Views">
+
+    <ScrollViewer
+        HorizontalScrollBarVisibility="Disabled"
+        VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="28" Padding="28,20,28,32">
+
+            <!-- Top gradient hero banner -->
+            <Border
+                CornerRadius="20"
+                Padding="22,20"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#2E6366F1" Offset="0" />
+                        <GradientStop Color="#1AA855F7" Offset="0.55" />
+                        <GradientStop Color="#00000000" Offset="1" />
+                    </LinearGradientBrush>
+                </Border.Background>
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                        <TextBlock
+                            x:Name="ServerTitleText"
+                            Text="留声 Spindle"
+                            FontSize="28"
+                            FontWeight="Bold"
+                            TextTrimming="CharacterEllipsis"
+                            MaxLines="1" />
+                        <TextBlock
+                            x:Name="LibraryStatsText"
+                            Text="0 首歌曲 · 0 张专辑 · 0 个歌单"
+                            FontSize="13.5"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+
+                    <Button
+                        x:Name="ShuffleAllButton"
+                        Grid.Column="1"
+                        Style="{StaticResource AccentButtonStyle}"
+                        Padding="18,10"
+                        CornerRadius="10"
+                        VerticalAlignment="Center"
+                        Click="OnShuffleAllClick">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE8B1;" FontSize="15" />
+                            <TextBlock Text="全库随机播放" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </Border>
+
+            <!-- Pinned Playlists -->
+            <StackPanel x:Name="PinnedSection" Spacing="14" Visibility="Collapsed">
+                <TextBlock Text="固定的歌单" FontSize="19" FontWeight="Bold" />
+                <ItemsRepeater x:Name="PinnedRepeater">
+                    <ItemsRepeater.Layout>
+                        <UniformGridLayout
+                            MinItemWidth="236"
+                            MinItemHeight="78"
+                            MinRowSpacing="12"
+                            MinColumnSpacing="12"
+                            ItemsStretch="Fill" />
+                    </ItemsRepeater.Layout>
+                    <ItemsRepeater.ItemTemplate>
+                        <DataTemplate x:DataType="views:PinnedCardItem">
+                            <Border
+                                CornerRadius="14"
+                                Padding="10"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                Tag="{x:Bind}"
+                                PointerEntered="OnPinnedCardPointerEntered"
+                                PointerExited="OnPinnedCardPointerExited"
+                                Tapped="OnPinnedCardTapped"
+                                RightTapped="OnPinnedCardRightTapped">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <controls:PlaylistMosaicArtwork
+                                        Grid.Column="0"
+                                        Tracks="{x:Bind Tracks}"
+                                        Size="58"
+                                        CornerRadiusValue="10" />
+
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                                        <TextBlock
+                                            Text="{x:Bind Title}"
+                                            FontSize="14"
+                                            FontWeight="SemiBold"
+                                            TextTrimming="CharacterEllipsis"
+                                            MaxLines="1" />
+                                        <TextBlock
+                                            Text="{x:Bind Subtitle}"
+                                            FontSize="12"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            TextTrimming="CharacterEllipsis"
+                                            MaxLines="1" />
+                                    </StackPanel>
+
+                                    <Button
+                                        x:Name="PinnedShuffleBtn"
+                                        Grid.Column="2"
+                                        Width="32"
+                                        Height="32"
+                                        Padding="0"
+                                        CornerRadius="16"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        VerticalAlignment="Center"
+                                        IsEnabled="{x:Bind HasTracks}"
+                                        Tag="{x:Bind}"
+                                        ToolTipService.ToolTip="随机播放此歌单"
+                                        Click="OnPinnedShuffleClick">
+                                        <FontIcon Glyph="&#xE8B1;" FontSize="13" />
+                                    </Button>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsRepeater.ItemTemplate>
+                </ItemsRepeater>
+            </StackPanel>
+
+            <!-- Recently Added Albums -->
+            <StackPanel x:Name="RecentAlbumsSection" Spacing="14" Visibility="Collapsed">
+                <Grid>
+                    <TextBlock Text="最近添加" FontSize="19" FontWeight="Bold" VerticalAlignment="Center" />
+                    <Button
+                        Content="查看全部"
+                        HorizontalAlignment="Right"
+                        Padding="12,5"
+                        CornerRadius="8"
+                        FontSize="12.5"
+                        Click="OnViewAllAlbumsClick" />
+                </Grid>
+                <ScrollViewer
+                    HorizontalScrollMode="Auto"
+                    HorizontalScrollBarVisibility="Auto"
+                    VerticalScrollMode="Disabled"
+                    VerticalScrollBarVisibility="Disabled">
+                    <StackPanel
+                        x:Name="RecentAlbumsPanel"
+                        Orientation="Horizontal"
+                        Spacing="16"
+                        Padding="0,4,0,8" />
+                </ScrollViewer>
+            </StackPanel>
+
+            <!-- Most Played Tracks -->
+            <StackPanel x:Name="MostPlayedSection" Spacing="10" Visibility="Collapsed">
+                <Grid>
+                    <TextBlock Text="最常播放" FontSize="19" FontWeight="Bold" VerticalAlignment="Center" />
+                    <Button
+                        Content="播放全部"
+                        HorizontalAlignment="Right"
+                        Padding="12,5"
+                        CornerRadius="8"
+                        FontSize="12.5"
+                        Click="OnPlayMostPlayedClick" />
+                </Grid>
+                <StackPanel x:Name="MostPlayedPanel" Spacing="2" />
+            </StackPanel>
+
+            <!-- Recently Played Tracks -->
+            <StackPanel x:Name="RecentTracksSection" Spacing="10" Visibility="Collapsed">
+                <Grid>
+                    <TextBlock Text="最近播放" FontSize="19" FontWeight="Bold" VerticalAlignment="Center" />
+                    <Button
+                        Content="查看全部"
+                        HorizontalAlignment="Right"
+                        Padding="12,5"
+                        CornerRadius="8"
+                        FontSize="12.5"
+                        Click="OnViewRecentlyPlayedClick" />
+                </Grid>
+                <StackPanel x:Name="RecentTracksPanel" Spacing="2" />
+            </StackPanel>
+
+            <!-- Random Albums ("随便听听") -->
+            <StackPanel x:Name="RandomAlbumsSection" Spacing="14" Visibility="Collapsed">
+                <Grid>
+                    <TextBlock Text="随便听听" FontSize="19" FontWeight="Bold" VerticalAlignment="Center" />
+                    <Button
+                        HorizontalAlignment="Right"
+                        Padding="12,5"
+                        CornerRadius="8"
+                        FontSize="12.5"
+                        Click="OnRefreshRandomAlbumsClick">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE72C;" FontSize="12" />
+                            <TextBlock Text="换一批" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+                <ScrollViewer
+                    HorizontalScrollMode="Auto"
+                    HorizontalScrollBarVisibility="Auto"
+                    VerticalScrollMode="Disabled"
+                    VerticalScrollBarVisibility="Disabled">
+                    <StackPanel
+                        x:Name="RandomAlbumsPanel"
+                        Orientation="Horizontal"
+                        Spacing="16"
+                        Padding="0,4,0,8" />
+                </ScrollViewer>
+            </StackPanel>
+
+        </StackPanel>
+    </ScrollViewer>
+</Page>

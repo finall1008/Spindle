@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Spindle.App.Views.ArtistsGridPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Spindle.App.Controls"
+    xmlns:views="using:Spindle.App.Views">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Padding="24,14" Spacing="2">
+            <TextBlock Text="艺术家" FontSize="22" FontWeight="Bold" />
+            <TextBlock
+                x:Name="CountText"
+                Text="0 位艺术家"
+                FontSize="12"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </StackPanel>
+
+        <!-- Empty state -->
+        <StackPanel
+            x:Name="EmptyState"
+            Grid.Row="1"
+            Visibility="Collapsed"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Spacing="10">
+            <FontIcon
+                Glyph="&#xE720;"
+                FontSize="42"
+                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                HorizontalAlignment="Center" />
+            <TextBlock
+                Text="暂无艺术家"
+                FontSize="17"
+                FontWeight="SemiBold"
+                HorizontalAlignment="Center" />
+            <TextBlock
+                Text="同步 Emby 音乐库后将在此显示全部艺术家"
+                FontSize="13"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                HorizontalAlignment="Center" />
+        </StackPanel>
+
+        <!-- Adaptive GridView -->
+        <GridView
+            x:Name="ArtistsGridView"
+            Grid.Row="1"
+            SelectionMode="None"
+            IsItemClickEnabled="True"
+            ItemClick="OnArtistItemClick"
+            Padding="24,10,8,24">
+            <GridView.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <ItemsWrapGrid Orientation="Horizontal" />
+                </ItemsPanelTemplate>
+            </GridView.ItemsPanel>
+            <GridView.ItemContainerStyle>
+                <Style TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}">
+                    <Setter Property="Margin" Value="0,0,16,18" />
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="CornerRadius" Value="14" />
+                </Style>
+            </GridView.ItemContainerStyle>
+            <GridView.ItemTemplate>
+                <DataTemplate x:DataType="views:ArtistCardItem">
+                    <StackPanel
+                        Width="154"
+                        Padding="10,12"
+                        Spacing="8"
+                        HorizontalAlignment="Center">
+                        <controls:ArtworkView
+                            ItemId="{x:Bind Id}"
+                            ImageTag="{x:Bind ImageTag}"
+                            Size="122"
+                            CornerRadiusValue="61"
+                            RequestSize="256"
+                            PlaceholderGlyph="&#xE720;"
+                            HorizontalAlignment="Center" />
+                        <TextBlock
+                            Text="{x:Bind Name}"
+                            FontSize="13.5"
+                            FontWeight="SemiBold"
+                            TextAlignment="Center"
+                            TextTrimming="CharacterEllipsis"
+                            MaxLines="1" />
+                        <TextBlock
+                            Text="{x:Bind StatsText}"
+                            FontSize="12"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            TextAlignment="Center"
+                            TextTrimming="CharacterEllipsis"
+                            MaxLines="1" />
+                    </StackPanel>
+                </DataTemplate>
+            </GridView.ItemTemplate>
+        </GridView>
+    </Grid>
+</Page>

@@ -1,0 +1,396 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Spindle.App.Views.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:toolkit="using:CommunityToolkit.WinUI.Controls"
+    xmlns:views="using:Spindle.App.Views"
+    NavigationCacheMode="Disabled">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel
+            MaxWidth="860"
+            HorizontalAlignment="Stretch"
+            Padding="28,24,28,40"
+            Spacing="24">
+
+            <!-- Page Title -->
+            <TextBlock
+                Text="设置"
+                FontSize="28"
+                FontWeight="Bold" />
+
+            <!-- Section 1: 账户与同步 -->
+            <StackPanel Spacing="6">
+                <TextBlock
+                    Text="账户与同步"
+                    FontSize="14"
+                    FontWeight="SemiBold"
+                    Margin="2,0,0,4" />
+
+                <toolkit:SettingsExpander
+                    x:Name="ServerExpander"
+                    Header="当前 Emby 服务器"
+                    Description="尚未登录 Emby 服务器"
+                    IsExpanded="True">
+                    <toolkit:SettingsExpander.HeaderIcon>
+                        <FontIcon Glyph="&#xE77B;" />
+                    </toolkit:SettingsExpander.HeaderIcon>
+
+                    <Button
+                        x:Name="LogoutButton"
+                        Content="退出登录"
+                        Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                        Click="OnLogoutClick" />
+
+                    <toolkit:SettingsExpander.Items>
+                        <toolkit:SettingsCard x:Name="ServerNameCard" Header="服务器名称">
+                            <TextBlock
+                                x:Name="ServerNameValue"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                IsTextSelectionEnabled="True" />
+                        </toolkit:SettingsCard>
+
+                        <toolkit:SettingsCard x:Name="ServerUrlCard" Header="服务器地址">
+                            <TextBlock
+                                x:Name="ServerUrlValue"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                IsTextSelectionEnabled="True" />
+                        </toolkit:SettingsCard>
+
+                        <toolkit:SettingsCard x:Name="ServerUserCard" Header="当前用户">
+                            <TextBlock
+                                x:Name="ServerUserValue"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                IsTextSelectionEnabled="True" />
+                        </toolkit:SettingsCard>
+
+                        <toolkit:SettingsCard
+                            x:Name="LibrarySyncCard"
+                            Header="手动同步音乐库"
+                            Description="空闲">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button
+                                    x:Name="IncrementalSyncButton"
+                                    Content="增量同步"
+                                    Click="OnIncrementalSyncClick" />
+                                <Button
+                                    x:Name="FullSyncButton"
+                                    Content="完整重建索引"
+                                    Click="OnFullSyncClick" />
+                            </StackPanel>
+                        </toolkit:SettingsCard>
+                    </toolkit:SettingsExpander.Items>
+                </toolkit:SettingsExpander>
+
+                <toolkit:SettingsCard
+                    Header="自动同步间隔"
+                    Description="后台定时与 Emby 服务器同步音乐库变更">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE895;" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <ComboBox
+                        x:Name="SyncIntervalCombo"
+                        MinWidth="160"
+                        SelectionChanged="OnSyncIntervalChanged" />
+                </toolkit:SettingsCard>
+            </StackPanel>
+
+            <!-- Section 2: 播放与外观 -->
+            <StackPanel Spacing="6">
+                <TextBlock
+                    Text="播放与外观"
+                    FontSize="14"
+                    FontWeight="SemiBold"
+                    Margin="2,0,0,4" />
+
+                <toolkit:SettingsCard
+                    Header="串流音质"
+                    Description="选择从 Emby 串流播放时的转码码率">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE8D6;" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <ComboBox
+                        x:Name="StreamQualityCombo"
+                        MinWidth="160"
+                        SelectionChanged="OnStreamQualityChanged" />
+                </toolkit:SettingsCard>
+
+                <toolkit:SettingsCard
+                    Header="ReplayGain 音量平衡"
+                    Description="自动平衡不同曲目或专辑之间的响度差异">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE767;" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <ComboBox
+                        x:Name="ReplayGainModeCombo"
+                        MinWidth="160"
+                        SelectionChanged="OnReplayGainModeChanged" />
+                </toolkit:SettingsCard>
+
+                <toolkit:SettingsCard
+                    x:Name="ReplayGainFallbackCard"
+                    Header="无标签时的增益"
+                    Description="当音频文件缺少 ReplayGain 标签时应用的默认增益"
+                    Visibility="Collapsed">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE9E9;" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <ComboBox
+                        x:Name="ReplayGainFallbackCombo"
+                        MinWidth="160"
+                        SelectionChanged="OnReplayGainFallbackChanged" />
+                </toolkit:SettingsCard>
+
+                <toolkit:SettingsCard
+                    Header="向 Emby 上报播放记录与进度"
+                    Description="同步当前播放状态与播放次数到 Emby 服务器">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE701;" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <ToggleSwitch
+                        x:Name="ReportPlaybackToggle"
+                        OnContent="开"
+                        OffContent="关"
+                        Toggled="OnReportPlaybackToggled" />
+                </toolkit:SettingsCard>
+
+                <toolkit:SettingsCard
+                    Header="界面主题"
+                    Description="选择浅色、深色或跟随 Windows 系统主题">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE790;" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <ComboBox
+                        x:Name="AppearanceModeCombo"
+                        MinWidth="160"
+                        SelectionChanged="OnAppearanceModeChanged" />
+                </toolkit:SettingsCard>
+
+                <toolkit:SettingsCard
+                    Header="沉浸式动态流光背景"
+                    Description="根据当前播放专辑封面渲染柔和的环境色彩光晕">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE793;" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <ToggleSwitch
+                        x:Name="BlurEnabledToggle"
+                        OnContent="开"
+                        OffContent="关"
+                        Toggled="OnBlurEnabledToggled" />
+                </toolkit:SettingsCard>
+
+                <toolkit:SettingsExpander
+                    Header="桌面 / 任务栏悬浮歌词"
+                    Description="支持无背景纯文字模式、自由拖动至任务栏、字体/颜色与穿透锁定"
+                    IsExpanded="True">
+                    <toolkit:SettingsExpander.HeaderIcon>
+                        <FontIcon Glyph="&#xE8D2;" />
+                    </toolkit:SettingsExpander.HeaderIcon>
+                    <ToggleSwitch
+                        x:Name="DesktopLyricsToggle"
+                        OnContent="开"
+                        OffContent="关"
+                        Toggled="OnDesktopLyricsToggled" />
+                    <toolkit:SettingsExpander.Items>
+                        <toolkit:SettingsCard
+                            Header="显示歌词背景"
+                            Description="关闭后仅保留带柔和描边的透明纯文字，可清爽叠加在桌面或任务栏上">
+                            <ToggleSwitch
+                                x:Name="DesktopLyricsShowBgToggle"
+                                OnContent="开"
+                                OffContent="关"
+                                Toggled="OnDesktopLyricsShowBgToggled" />
+                        </toolkit:SettingsCard>
+
+                        <toolkit:SettingsCard
+                            x:Name="DesktopLyricsBgOpacityCard"
+                            Header="背景不透明度"
+                            Description="调整悬浮歌词底板的不透明度">
+                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                <Slider
+                                    x:Name="DesktopLyricsBgOpacitySlider"
+                                    Width="140"
+                                    Maximum="95"
+                                    Minimum="15"
+                                    Value="72"
+                                    StepFrequency="5"
+                                    ValueChanged="OnDesktopLyricsBgOpacityChanged" />
+                                <TextBlock
+                                    x:Name="DesktopLyricsBgOpacityText"
+                                    Width="38"
+                                    Text="72%"
+                                    FontSize="12"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    VerticalAlignment="Center" />
+                            </StackPanel>
+                        </toolkit:SettingsCard>
+
+                        <toolkit:SettingsCard
+                            Header="歌词字体大小"
+                            Description="调节主歌词文字字号（16 – 44 px）">
+                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                <Slider
+                                    x:Name="DesktopLyricsFontSizeSlider"
+                                    Width="140"
+                                    Maximum="44"
+                                    Minimum="16"
+                                    Value="24"
+                                    StepFrequency="1"
+                                    ValueChanged="OnDesktopLyricsFontSizeChanged" />
+                                <TextBlock
+                                    x:Name="DesktopLyricsFontSizeText"
+                                    Width="42"
+                                    Text="24 px"
+                                    FontSize="12"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    VerticalAlignment="Center" />
+                            </StackPanel>
+                        </toolkit:SettingsCard>
+
+                        <toolkit:SettingsCard
+                            Header="文字颜色"
+                            Description="选择悬浮歌词文字色彩">
+                            <ComboBox
+                                x:Name="DesktopLyricsColorCombo"
+                                MinWidth="140"
+                                SelectionChanged="OnDesktopLyricsColorChanged" />
+                        </toolkit:SettingsCard>
+
+                        <toolkit:SettingsCard
+                            Header="显示曲名与艺术家副标题"
+                            Description="关闭后仅显示单行歌词（更适合贴靠任务栏）">
+                            <ToggleSwitch
+                                x:Name="DesktopLyricsSubtitleToggle"
+                                OnContent="开"
+                                OffContent="关"
+                                Toggled="OnDesktopLyricsSubtitleToggled" />
+                        </toolkit:SettingsCard>
+
+                        <toolkit:SettingsCard
+                            Header="锁定歌词（鼠标穿透）"
+                            Description="开启后不拦截鼠标点击；可在系统托盘右键菜单或此处解锁">
+                            <ToggleSwitch
+                                x:Name="DesktopLyricsLockedToggle"
+                                OnContent="开"
+                                OffContent="关"
+                                Toggled="OnDesktopLyricsLockedToggled" />
+                        </toolkit:SettingsCard>
+
+                        <toolkit:SettingsCard
+                            Header="快捷定位"
+                            Description="一键贴靠到 Windows 任务栏或恢复默认底部居中位置">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Content="贴靠任务栏" Click="OnSnapLyricsToTaskbarClick" />
+                                <Button Content="恢复底部居中" Click="OnResetLyricsPositionClick" />
+                            </StackPanel>
+                        </toolkit:SettingsCard>
+                    </toolkit:SettingsExpander.Items>
+                </toolkit:SettingsExpander>
+
+                <toolkit:SettingsCard
+                    Header="关闭窗口时最小化到托盘"
+                    Description="点击关闭按钮时隐藏主窗口并继续在后台播放音乐">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE921;" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <ToggleSwitch
+                        x:Name="CloseToTrayToggle"
+                        OnContent="开"
+                        OffContent="关"
+                        Toggled="OnCloseToTrayToggled" />
+                </toolkit:SettingsCard>
+            </StackPanel>
+
+            <!-- Section 3: 均衡器 -->
+            <StackPanel Spacing="6">
+                <TextBlock
+                    Text="均衡器"
+                    FontSize="14"
+                    FontWeight="SemiBold"
+                    Margin="2,0,0,4" />
+
+                <toolkit:SettingsExpander
+                    x:Name="EqualizerExpander"
+                    Header="10 段图形均衡器"
+                    Description="自定义频率响应曲线、预设与全局前级增益"
+                    IsExpanded="False">
+                    <toolkit:SettingsExpander.HeaderIcon>
+                        <FontIcon Glyph="&#xE9E9;" />
+                    </toolkit:SettingsExpander.HeaderIcon>
+
+                    <Border
+                        CornerRadius="12"
+                        Padding="10,4"
+                        Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                        <TextBlock
+                            x:Name="EqualizerSummaryText"
+                            Text="关闭"
+                            FontSize="12"
+                            FontWeight="SemiBold"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </Border>
+
+                    <toolkit:SettingsExpander.Items>
+                        <Grid Padding="12,10" HorizontalAlignment="Stretch">
+                            <views:EqualizerView x:Name="EmbeddedEqualizer" HorizontalAlignment="Stretch" />
+                        </Grid>
+                    </toolkit:SettingsExpander.Items>
+                </toolkit:SettingsExpander>
+            </StackPanel>
+
+            <!-- Section 4: 存储与缓存 -->
+            <StackPanel Spacing="6">
+                <TextBlock
+                    Text="存储与缓存"
+                    FontSize="14"
+                    FontWeight="SemiBold"
+                    Margin="2,0,0,4" />
+
+                <toolkit:SettingsCard
+                    Header="边听边存缓存上限"
+                    Description="串流原始音质时自动本地缓存以加速回放并节省流量">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xEDA2;" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <ComboBox
+                        x:Name="CacheSizeCombo"
+                        MinWidth="160"
+                        SelectionChanged="OnCacheSizeChanged" />
+                </toolkit:SettingsCard>
+
+                <toolkit:SettingsCard
+                    x:Name="StreamCacheCard"
+                    Header="本地流与封面缓存"
+                    Description="当前流缓存占用：0 B">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE74D;" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button
+                            Content="清理音频流缓存"
+                            Click="OnClearStreamCacheClick" />
+                        <Button
+                            Content="清理封面缓存"
+                            Click="OnClearArtworkCacheClick" />
+                    </StackPanel>
+                </toolkit:SettingsCard>
+
+                <toolkit:SettingsCard
+                    x:Name="DownloadsCard"
+                    Header="离线下载"
+                    Description="已下载 0 首（0 B）· 进行中 0 · 排队中 0 · 失败 0">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE896;" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <Button
+                        x:Name="ClearDownloadsButton"
+                        Content="清空全部离线下载"
+                        Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                        Click="OnClearDownloadsClick" />
+                </toolkit:SettingsCard>
+            </StackPanel>
+
+        </StackPanel>
+    </ScrollViewer>
+</Page>

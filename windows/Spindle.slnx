@@ -1,0 +1,16 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="ARM64" />
+  </Configurations>
+  <Folder Name="/src/">
+    <Project Path="src/Spindle.Core/Spindle.Core.csproj" />
+    <Project Path="src/Spindle.App/Spindle.App.csproj">
+      <Platform Project="x64" />
+      <Deploy />
+    </Project>
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Spindle.Core.Tests/Spindle.Core.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Spindle.App.Controls.LyricsPaneView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid>
+        <!-- Loading state -->
+        <StackPanel
+            x:Name="LoadingPanel"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Spacing="12"
+            Visibility="Collapsed">
+            <ProgressRing
+                x:Name="LoadingRing"
+                Width="28"
+                Height="28"
+                IsActive="False" />
+            <TextBlock
+                x:Name="LoadingText"
+                Text="正在加载歌词…"
+                FontSize="13"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                HorizontalAlignment="Center" />
+        </StackPanel>
+
+        <!-- Empty state -->
+        <StackPanel
+            x:Name="EmptyPanel"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Spacing="10"
+            Visibility="Collapsed">
+            <FontIcon
+                x:Name="EmptyIcon"
+                Glyph="&#xE90A;"
+                FontSize="32"
+                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                HorizontalAlignment="Center" />
+            <TextBlock
+                x:Name="EmptyText"
+                Text="暂无歌词"
+                FontSize="14"
+                FontWeight="SemiBold"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                HorizontalAlignment="Center" />
+        </StackPanel>
+
+        <!-- Lyrics scroll list -->
+        <ScrollViewer
+            x:Name="LyricsScrollViewer"
+            VerticalScrollBarVisibility="Hidden"
+            HorizontalScrollBarVisibility="Disabled"
+            VerticalScrollMode="Enabled"
+            HorizontalScrollMode="Disabled"
+            SizeChanged="OnScrollViewerSizeChanged"
+            ViewChanged="OnScrollViewerViewChanged"
+            DirectManipulationStarted="OnDirectManipulationStarted"
+            DirectManipulationCompleted="OnDirectManipulationCompleted"
+            Visibility="Collapsed">
+            <StackPanel
+                x:Name="LyricsStackPanel"
+                Padding="16,24,16,24"
+                Spacing="10" />
+        </ScrollViewer>
+    </Grid>
+</UserControl>

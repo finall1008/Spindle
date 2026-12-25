@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Spindle.App.Controls.InspectorPanelView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Spindle.App.Controls">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="1" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Segmented SelectorBar header -->
+        <Grid Grid.Row="0" Padding="12,8,12,6">
+            <SelectorBar
+                x:Name="TabSelectorBar"
+                HorizontalAlignment="Center"
+                SelectionChanged="OnTabSelectorBarSelectionChanged">
+                <SelectorBarItem x:Name="LyricsSelectorItem" Text="歌词" Tag="Lyrics">
+                    <SelectorBarItem.Icon>
+                        <FontIcon Glyph="&#xE90A;" />
+                    </SelectorBarItem.Icon>
+                </SelectorBarItem>
+                <SelectorBarItem x:Name="QueueSelectorItem" Text="队列" Tag="Queue">
+                    <SelectorBarItem.Icon>
+                        <FontIcon Glyph="&#xE8FD;" />
+                    </SelectorBarItem.Icon>
+                </SelectorBarItem>
+            </SelectorBar>
+        </Grid>
+
+        <!-- Divider -->
+        <Border
+            Grid.Row="1"
+            Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+        <!-- Content panes -->
+        <Grid Grid.Row="2">
+            <controls:LyricsPaneView
+                x:Name="LyricsPane"
+                LargeStyle="False"
+                Visibility="Collapsed">
+                <controls:LyricsPaneView.RenderTransform>
+                    <TranslateTransform x:Name="LyricsPaneTransform" />
+                </controls:LyricsPaneView.RenderTransform>
+            </controls:LyricsPaneView>
+            <controls:QueuePaneView
+                x:Name="QueuePane"
+                IsDarkOverlay="False"
+                Visibility="Visible">
+                <controls:QueuePaneView.RenderTransform>
+                    <TranslateTransform x:Name="QueuePaneTransform" />
+                </controls:QueuePaneView.RenderTransform>
+            </controls:QueuePaneView>
+        </Grid>
+    </Grid>
+</UserControl>
