@@ -87,7 +87,7 @@ jobs:
             Write-Host "Using SignPath Publisher DN from repository variable SIGNPATH_PUBLISHER."
             $buildParams["Publisher"] = $env:SIGNPATH_PUBLISHER
           } else {
-            Write-Warning "SIGNPATH_PUBLISHER variable is not set; building with default manifest Publisher (CN=Spindle)."
+            Write-Host "Using default manifest Publisher (CN=Spindle)."
           }
           & ./scripts/build-msix.ps1 @buildParams
 
@@ -101,7 +101,7 @@ jobs:
             -ZipPortable `
             -SkipLibmpvFetch
 
-      - name: Upload unsigned MSIX artifact (for SignPath)
+      - name: Upload unsigned MSIX artifact
         id: upload-unsigned-msix
         uses: actions/upload-artifact@v4
         with:
@@ -119,7 +119,7 @@ jobs:
           retention-days: 7
 
   sign-and-release:
-    name: Sign (SignPath) & Publish Release
+    name: Sign MSIX & Publish Release
     needs: build
     runs-on: windows-latest
     timeout-minutes: 30
@@ -127,30 +127,42 @@ jobs:
       contents: write
 
     steps:
+      - name: Checkout source (for install-msix.ps1)
+        uses: actions/checkout@v4
+
       - name: Download portable ZIP artifact
         uses: actions/download-artifact@v4
         with:
           name: portable-zip-x64
           path: release-assets
 
-      - name: Check SignPath configuration
-        id: signpath-check
+      - name: Determine MSIX signing mode
+        id: signing-mode
         shell: pwsh
         env:
           SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
           SIGNPATH_ORG_ID: ${{ vars.SIGNPATH_ORG_ID }}
           SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          MSIX_PFX_BASE64: ${{ secrets.MSIX_PFX_BASE64 }}
+          MSIX_PFX_PASSWORD: ${{ secrets.MSIX_PFX_PASSWORD }}
         run: |
-          $ready = -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_API_TOKEN) `
-            -and -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_ORG_ID) `
-            -and -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_PROJECT_SLUG)
-          "enabled=$($ready.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          if (-not $ready) {
-            Write-Warning "SignPath secrets/variables are not fully configured yet. Skipping MSIX signing and publishing portable ZIP only."
+          if (-not [string]::IsNullOrWhiteSpace($env:SIGNPATH_API_TOKEN) `
+              -and -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_ORG_ID) `
+              -and -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_PROJECT_SLUG)) {
+            $mode = "signpath"
+          } elseif (-not [string]::IsNullOrWhiteSpace($env:MSIX_PFX_BASE64) `
+              -and -not [string]::IsNullOrWhiteSpace($env:MSIX_PFX_PASSWORD)) {
+            $mode = "selfsigned"
+          } else {
+            $mode = "none"
+            Write-Warning "Neither SignPath nor self-signed MSIX secrets are configured; publishing portable ZIP only."
           }
+          Write-Host "Selected MSIX signing mode: $mode"
+          "mode=$mode" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
+      # Mode 1: SignPath Foundation (trusted commercial OV certificate)
       - name: Submit MSIX to SignPath Foundation for code signing
-        if: steps.signpath-check.outputs.enabled == 'true'
+        if: steps.signing-mode.outputs.mode == 'signpath'
         uses: signpath/github-action-submit-signing-request@v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -161,14 +173,12 @@ jobs:
           wait-for-completion: true
           output-artifact-directory: signed-msix
 
-      - name: Verify signed MSIX certificate
-        if: steps.signpath-check.outputs.enabled == 'true'
+      - name: Verify SignPath signed MSIX certificate
+        if: steps.signing-mode.outputs.mode == 'signpath'
         shell: pwsh
         run: |
           $signed = Get-ChildItem -Path signed-msix -Recurse -Filter "*.msix" | Select-Object -First 1
-          if (-not $signed) {
-            throw "Signed .msix file not found in signed-msix/"
-          }
+          if (-not $signed) { throw "Signed .msix file not found in signed-msix/" }
           $sig = Get-AuthenticodeSignature -FilePath $signed.FullName
           Write-Host "Signature Status : $($sig.Status)"
           Write-Host "Signer Subject   : $($sig.SignerCertificate.Subject)"
@@ -178,23 +188,82 @@ jobs:
           }
           Copy-Item -Path $signed.FullName -Destination "release-assets/${{ needs.build.outputs.msix_filename }}" -Force
 
+      # Mode 2: Self-signed MSIX using repository secrets MSIX_PFX_BASE64 + MSIX_PFX_PASSWORD
+      - name: Download unsigned MSIX for self-signing
+        if: steps.signing-mode.outputs.mode == 'selfsigned'
+        uses: actions/download-artifact@v4
+        with:
+          name: unsigned-msix-x64
+          path: unsigned-msix
+
+      - name: Self-sign MSIX with signtool + RFC3161 timestamp
+        if: steps.signing-mode.outputs.mode == 'selfsigned'
+        shell: pwsh
+        env:
+          MSIX_PFX_BASE64: ${{ secrets.MSIX_PFX_BASE64 }}
+          MSIX_PFX_PASSWORD: ${{ secrets.MSIX_PFX_PASSWORD }}
+        run: |
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signtool) { throw "signtool.exe not found on runner" }
+
+          $msixSrc = Get-ChildItem -Path unsigned-msix -Recurse -Filter "*.msix" | Select-Object -First 1
+          if (-not $msixSrc) { throw "Unsigned .msix not found in unsigned-msix/" }
+
+          $signDir = Join-Path $env:RUNNER_TEMP "spindle-sign"
+          New-Item -ItemType Directory -Force -Path $signDir | Out-Null
+          $pfxPath = Join-Path $signDir "Spindle.pfx"
+          try {
+            [System.IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:MSIX_PFX_BASE64))
+
+            # Export public .cer for users to trust once
+            $x509 = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(
+              $pfxPath,
+              $env:MSIX_PFX_PASSWORD,
+              [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable
+            )
+            [System.IO.File]::WriteAllBytes(
+              "release-assets/Spindle.cer",
+              $x509.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert)
+            )
+            $x509.Dispose()
+
+            $msixDest = "release-assets/${{ needs.build.outputs.msix_filename }}"
+            Copy-Item -Path $msixSrc.FullName -Destination $msixDest -Force
+
+            & $signtool sign /fd SHA256 /f $pfxPath /p $env:MSIX_PFX_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $msixDest
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed with exit code $LASTEXITCODE" }
+
+            $sig = Get-AuthenticodeSignature -FilePath $msixDest
+            Write-Host "Signer Subject   : $($sig.SignerCertificate.Subject) ($($sig.SignerCertificate.Thumbprint))"
+            Write-Host "Timestamp Server : $($sig.TimeStamperCertificate.Subject)"
+            if (-not $sig.SignerCertificate) { throw "MSIX signature missing after signtool" }
+
+            Copy-Item -Path "windows/scripts/install-msix.ps1" -Destination "release-assets/install-msix.ps1" -Force
+          }
+          finally {
+            if (Test-Path $signDir) { Remove-Item -Recurse -Force $signDir }
+          }
+
       - name: Generate SHA-256 checksums
         shell: pwsh
         run: |
-          Get-ChildItem -Path release-assets -File | Where-Object { $_.Extension -ne ".sha256" } | ForEach-Object {
+          Get-ChildItem -Path release-assets -File | Where-Object { $_.Extension -in @(".msix", ".zip") } | ForEach-Object {
             $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $($_.Name)" | Out-File -FilePath "$($_.FullName).sha256" -Encoding ascii -NoNewline
           }
           Get-ChildItem -Path release-assets | Format-Table Name, Length -AutoSize
 
       - name: Upload signed MSIX workflow artifact
-        if: steps.signpath-check.outputs.enabled == 'true'
+        if: steps.signing-mode.outputs.mode != 'none'
         uses: actions/upload-artifact@v4
         with:
           name: signed-msix-x64
           path: |
-            release-assets/${{ needs.build.outputs.msix_filename }}
-            release-assets/${{ needs.build.outputs.msix_filename }}.sha256
+            release-assets/*.msix
+            release-assets/*.msix.sha256
+            release-assets/Spindle.cer
+            release-assets/install-msix.ps1
           retention-days: 14
 
       - name: Publish GitHub Release
