@@ -1,0 +1,210 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading 'v' (e.g. 0.3.12)"
+        required: false
+        default: "0.3.12"
+      publish_release:
+        description: "Publish artifacts to a GitHub Release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Windows (x64)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: windows
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      msix_artifact_id: ${{ steps.upload-unsigned-msix.outputs.artifact-id }}
+      msix_filename: ${{ steps.meta.outputs.msix_filename }}
+      portable_filename: ${{ steps.meta.outputs.portable_filename }}
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: windows/global.json
+
+      - name: Resolve release metadata
+        id: meta
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}"
+            $ver = $tag.TrimStart('v', 'V')
+          } else {
+            $ver = "${{ github.event.inputs.version }}".Trim().TrimStart('v', 'V')
+            if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "0.3.12" }
+            $tag = "v$ver"
+          }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "release_tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "msix_filename=Spindle-$ver-win-x64.msix" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "portable_filename=Spindle-$ver-win-x64-portable.zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Fetch prebuilt libmpv-2.dll (x64)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ./scripts/fetch-libmpv.ps1
+
+      - name: Run Spindle.Core unit tests
+        run: |
+          dotnet test tests/Spindle.Core.Tests/Spindle.Core.Tests.csproj -c Release --verbosity normal
+
+      - name: Build unsigned MSIX package
+        env:
+          SIGNPATH_PUBLISHER: ${{ vars.SIGNPATH_PUBLISHER }}
+        run: |
+          $argsList = @(
+            "-Configuration", "Release",
+            "-Platform", "x64",
+            "-Version", "${{ steps.meta.outputs.version }}",
+            "-SkipLibmpvFetch"
+          )
+          if (-not [string]::IsNullOrWhiteSpace($env:SIGNPATH_PUBLISHER)) {
+            Write-Host "Using SignPath Publisher DN from repository variable SIGNPATH_PUBLISHER."
+            $argsList += @("-Publisher", $env:SIGNPATH_PUBLISHER)
+          } else {
+            Write-Warning "SIGNPATH_PUBLISHER variable is not set; building with default manifest Publisher (CN=Spindle)."
+          }
+          & ./scripts/build-msix.ps1 @argsList
+
+      - name: Build portable ZIP (unpackaged self-contained)
+        run: |
+          & ./scripts/build-msix.ps1 `
+            -Configuration Release `
+            -Platform x64 `
+            -Version "${{ steps.meta.outputs.version }}" `
+            -Unpackaged `
+            -ZipPortable `
+            -SkipLibmpvFetch
+
+      - name: Upload unsigned MSIX artifact (for SignPath)
+        id: upload-unsigned-msix
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-msix-x64
+          path: windows/dist/release/${{ steps.meta.outputs.msix_filename }}
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload portable ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: portable-zip-x64
+          path: windows/dist/release/${{ steps.meta.outputs.portable_filename }}
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-and-release:
+    name: Sign (SignPath) & Publish Release
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download portable ZIP artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: portable-zip-x64
+          path: release-assets
+
+      - name: Check SignPath configuration
+        id: signpath-check
+        shell: pwsh
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORG_ID: ${{ vars.SIGNPATH_ORG_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+        run: |
+          $ready = -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_API_TOKEN) `
+            -and -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_ORG_ID) `
+            -and -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_PROJECT_SLUG)
+          "enabled=$($ready.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          if (-not $ready) {
+            Write-Warning "SignPath secrets/variables are not fully configured yet. Skipping MSIX signing and publishing portable ZIP only."
+          }
+
+      - name: Submit MSIX to SignPath Foundation for code signing
+        if: steps.signpath-check.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORG_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ needs.build.outputs.msix_artifact_id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-msix
+
+      - name: Verify signed MSIX certificate
+        if: steps.signpath-check.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $signed = Get-ChildItem -Path signed-msix -Recurse -Filter "*.msix" | Select-Object -First 1
+          if (-not $signed) {
+            throw "Signed .msix file not found in signed-msix/"
+          }
+          $sig = Get-AuthenticodeSignature -FilePath $signed.FullName
+          Write-Host "Signature Status : $($sig.Status)"
+          Write-Host "Signer Subject   : $($sig.SignerCertificate.Subject)"
+          Write-Host "Timestamp Server : $($sig.TimeStamperCertificate.Subject)"
+          if ($sig.Status -ne "Valid") {
+            throw "Signed MSIX Authenticode signature is not valid: $($sig.Status) ($($sig.StatusMessage))"
+          }
+          Copy-Item -Path $signed.FullName -Destination "release-assets/${{ needs.build.outputs.msix_filename }}" -Force
+
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem -Path release-assets -File | Where-Object { $_.Extension -ne ".sha256" } | ForEach-Object {
+            $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)" | Out-File -FilePath "$($_.FullName).sha256" -Encoding ascii -NoNewline
+          }
+          Get-ChildItem -Path release-assets | Format-Table Name, Length -AutoSize
+
+      - name: Upload signed MSIX workflow artifact
+        if: steps.signpath-check.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-msix-x64
+          path: |
+            release-assets/${{ needs.build.outputs.msix_filename }}
+            release-assets/${{ needs.build.outputs.msix_filename }}.sha256
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag' || github.event.inputs.publish_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.build.outputs.release_tag }}
+          name: 留声 Spindle ${{ needs.build.outputs.version }}
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
