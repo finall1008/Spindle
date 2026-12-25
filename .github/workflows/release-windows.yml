@@ -77,19 +77,19 @@ jobs:
         env:
           SIGNPATH_PUBLISHER: ${{ vars.SIGNPATH_PUBLISHER }}
         run: |
-          $argsList = @(
-            "-Configuration", "Release",
-            "-Platform", "x64",
-            "-Version", "${{ steps.meta.outputs.version }}",
-            "-SkipLibmpvFetch"
-          )
+          $buildParams = @{
+            Configuration   = "Release"
+            Platform        = "x64"
+            Version         = "${{ steps.meta.outputs.version }}"
+            SkipLibmpvFetch = $true
+          }
           if (-not [string]::IsNullOrWhiteSpace($env:SIGNPATH_PUBLISHER)) {
             Write-Host "Using SignPath Publisher DN from repository variable SIGNPATH_PUBLISHER."
-            $argsList += @("-Publisher", $env:SIGNPATH_PUBLISHER)
+            $buildParams["Publisher"] = $env:SIGNPATH_PUBLISHER
           } else {
             Write-Warning "SIGNPATH_PUBLISHER variable is not set; building with default manifest Publisher (CN=Spindle)."
           }
-          & ./scripts/build-msix.ps1 @argsList
+          & ./scripts/build-msix.ps1 @buildParams
 
       - name: Build portable ZIP (unpackaged self-contained)
         run: |
