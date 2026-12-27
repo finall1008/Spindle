@@ -30,7 +30,7 @@ jobs:
 
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Resolve release metadata
         id: meta
@@ -100,13 +100,35 @@ jobs:
           chmod 755 "${RUNNER_TEMP}/Spindle-arm64"
           file "${RUNNER_TEMP}/Spindle-arm64"
 
-      - name: Ensure Pillow is available for multi-resolution ICNS encoding
+      - name: Prepare multi-resolution AppIcon.icns (0644)
         run: |
           set -euo pipefail
           if ! python3 -c 'import PIL' 2>/dev/null; then
             sudo apt-get update -qq
             sudo apt-get install -y -qq --no-install-recommends python3-pil
           fi
+          python3 - <<'PY'
+          import io
+          import os
+          import struct
+          from pathlib import Path
+          from PIL import Image
+
+          img = Image.open("macos/Resources/AppIcon.png").convert("RGBA")
+          body = bytearray()
+          for size, ostype in ((128, b"ic07"), (256, b"ic08"), (512, b"ic09"), (1024, b"ic10")):
+              buf = io.BytesIO()
+              frame = img if img.size == (size, size) else img.resize((size, size), Image.Resampling.LANCZOS)
+              frame.save(buf, format="PNG")
+              payload = buf.getvalue()
+              body.extend(ostype + struct.pack(">I", 8 + len(payload)) + payload)
+
+          out = Path(os.environ["RUNNER_TEMP"]) / "resources" / "AppIcon.icns"
+          out.parent.mkdir(parents=True, exist_ok=True)
+          out.write_bytes(b"icns" + struct.pack(">I", 8 + len(body)) + bytes(body))
+          out.chmod(0o644)
+          PY
+          ls -la "${RUNNER_TEMP}/resources/AppIcon.icns"
 
       - name: Set up macOS signing and packaging tools on Linux
         uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/setup@v1
@@ -155,7 +177,7 @@ jobs:
           min-macos-version: "26.0"
           bundle-type: app
           arm64-binary: ${{ runner.temp }}/Spindle-arm64
-          icon-path: macos/Resources/AppIcon.png
+          resources-dir: ${{ runner.temp }}/resources
           info-plist-extra: macos/Resources/Info.plist.extra
           out-dir: dist-macos
           strip-symbols: "true"
@@ -206,7 +228,7 @@ jobs:
           cat release-assets/*.sha256
 
       - name: Upload macOS release workflow artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-release-arm64
           path: release-assets/*
@@ -215,7 +237,7 @@ jobs:
 
       - name: Publish GitHub Release
         if: github.ref_type == 'tag' || github.event.inputs.publish_release == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           tag_name: ${{ steps.meta.outputs.release_tag }}
           name: 留声 Spindle ${{ steps.meta.outputs.version }}

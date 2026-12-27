@@ -6,6 +6,8 @@
     <string>zh_CN</string>
     <key>CFBundleDisplayName</key>
     <string>留声 Spindle</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon.icns</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoads</key>
