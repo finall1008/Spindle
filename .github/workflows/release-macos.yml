@@ -1,0 +1,226 @@
+name: Release macOS
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading 'v' (defaults to app/build.gradle.kts)"
+        required: false
+        default: ""
+      publish_release:
+        description: "Publish artifacts to a GitHub Release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-macos-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-macos:
+    name: Build & Package macOS (arm64 on ARM64 Linux)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          set -euo pipefail
+          gradle_version="$(sed -nE 's/^ *versionName = "([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          gradle_code="$(sed -nE 's/^ *versionCode = ([0-9]+).*/\1/p' app/build.gradle.kts | head -n 1)"
+
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            release_tag="${GITHUB_REF_NAME}"
+            version="${release_tag#v}"
+            version="${version#V}"
+          else
+            raw_input="${INPUT_VERSION}"
+            raw_input="${raw_input#"${raw_input%%[![:space:]]*}"}"
+            raw_input="${raw_input%"${raw_input##*[![:space:]]}"}"
+            raw_input="${raw_input#v}"
+            raw_input="${raw_input#V}"
+            version="${raw_input:-$gradle_version}"
+            release_tag="v${version}"
+          fi
+
+          if [[ -z "$version" ]]; then
+            echo "error: unable to resolve release version" >&2
+            exit 1
+          fi
+          build_number="${gradle_code:-$version}"
+
+          {
+            echo "version=${version}"
+            echo "build_number=${build_number}"
+            echo "release_tag=${release_tag}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved macOS release metadata: version=${version}, build_number=${build_number}, tag=${release_tag}"
+
+      - name: Build and test macOS app inside headless iDroid Xcode
+        id: xcode
+        uses: owngoal-dev/xcodebuild-linux-action-arm64@v1
+        with:
+          enable-network: "true"
+          prepare-swiftpm: "true"
+          toolchain-extras-asset: ""
+          timeout: "1800"
+          command: |
+            set -euo pipefail
+            cd /work/workspace/macos
+            swift --version
+            swift test --disable-automatic-resolution --skip-update
+            swift build -c release --disable-automatic-resolution --skip-update --product Spindle
+            BIN_DIR="$(swift build -c release --disable-automatic-resolution --skip-update --show-bin-path)"
+            cp "$BIN_DIR/Spindle" /work/workspace/macos/.build/Spindle-arm64
+            chmod 755 /work/workspace/macos/.build/Spindle-arm64
+            ls -lh /work/workspace/macos/.build/Spindle-arm64
+
+      - name: Unmount guest workspace
+        if: always() && steps.xcode.outputs.cleanup != ''
+        env:
+          CLEANUP: ${{ steps.xcode.outputs.cleanup }}
+        run: bash "$CLEANUP"
+
+      - name: Stage compiled Mach-O binary on Linux host
+        run: |
+          set -euo pipefail
+          cp macos/.build/Spindle-arm64 "${RUNNER_TEMP}/Spindle-arm64"
+          chmod 755 "${RUNNER_TEMP}/Spindle-arm64"
+          file "${RUNNER_TEMP}/Spindle-arm64"
+
+      - name: Ensure Pillow is available for multi-resolution ICNS encoding
+        run: |
+          set -euo pipefail
+          if ! python3 -c 'import PIL' 2>/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends python3-pil
+          fi
+
+      - name: Set up macOS signing and packaging tools on Linux
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/setup@v1
+        with:
+          skip-sdk: "true"
+          install-rcodesign: "true"
+
+      - name: Determine macOS signing and notarization mode
+        id: signing
+        env:
+          MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+          MACOS_P12_BASE64: ${{ secrets.MACOS_P12_BASE64 }}
+          MACOS_P12_PASSWORD: ${{ secrets.MACOS_P12_PASSWORD }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_P8: ${{ secrets.ASC_PRIVATE_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          use_dev_id="false"
+          hardened_runtime="false"
+          notarize="false"
+
+          if [[ -n "$MACOS_CODESIGN_IDENTITY" && -n "$MACOS_P12_BASE64" && -n "$MACOS_P12_PASSWORD" ]]; then
+            use_dev_id="true"
+            hardened_runtime="true"
+            if [[ -n "$ASC_KEY_ID" && -n "$ASC_ISSUER_ID" && -n "$ASC_PRIVATE_KEY_P8" ]]; then
+              notarize="true"
+            fi
+          fi
+
+          {
+            echo "use_dev_id=${use_dev_id}"
+            echo "hardened_runtime=${hardened_runtime}"
+            echo "notarize=${notarize}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Signing mode: use_dev_id=${use_dev_id}, hardened_runtime=${hardened_runtime}, notarize=${notarize}"
+
+      - name: Package, sign, and verify macOS .app / .dmg / .zip
+        id: package
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/package@v1
+        with:
+          app-name: Spindle
+          bundle-id: top.finall.spindle.macos
+          version: ${{ steps.meta.outputs.version }}
+          build-number: ${{ steps.meta.outputs.build_number }}
+          min-macos-version: "26.0"
+          bundle-type: app
+          arm64-binary: ${{ runner.temp }}/Spindle-arm64
+          icon-path: macos/Resources/AppIcon.png
+          info-plist-extra: macos/Resources/Info.plist.extra
+          out-dir: dist-macos
+          strip-symbols: "true"
+          archive-format: zip
+          build-dmg: "true"
+          dmg-out: dist-macos/Spindle-${{ steps.meta.outputs.version }}-macos-arm64.dmg
+          codesign-identity: ${{ steps.signing.outputs.use_dev_id == 'true' && secrets.MACOS_CODESIGN_IDENTITY || 'adhoc' }}
+          p12-base64: ${{ secrets.MACOS_P12_BASE64 }}
+          p12-password: ${{ secrets.MACOS_P12_PASSWORD }}
+          hardened-runtime: ${{ steps.signing.outputs.hardened_runtime }}
+          notarize: ${{ steps.signing.outputs.notarize }}
+          app-store-connect-key-id: ${{ secrets.ASC_KEY_ID }}
+          app-store-connect-issuer-id: ${{ secrets.ASC_ISSUER_ID }}
+          app-store-connect-private-key: ${{ secrets.ASC_PRIVATE_KEY_P8 }}
+          verify: "true"
+
+      - name: Verify Mach-O linkage and embedded signature
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/verify@v1
+        with:
+          path: ${{ steps.package.outputs.app-path }}/Contents/MacOS/Spindle
+          arches: arm64
+          require-signed: "true"
+          check-linkage: "true"
+
+      - name: Prepare release assets and SHA-256 checksums
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          ARCHIVE_PATHS: ${{ steps.package.outputs.archive-paths }}
+          DMG_PATH: ${{ steps.package.outputs.dmg-arm64-path }}
+        run: |
+          set -euo pipefail
+          rm -rf release-assets
+          mkdir -p release-assets
+
+          zip_src="$(printf '%s\n' "$ARCHIVE_PATHS" | head -n 1)"
+          dmg_src="${DMG_PATH:-dist-macos/Spindle-${VERSION}-macos-arm64.dmg}"
+
+          cp "$dmg_src" "release-assets/Spindle-${VERSION}-macos-arm64.dmg"
+          cp "$zip_src" "release-assets/Spindle-${VERSION}-macos-arm64.zip"
+
+          (
+            cd release-assets
+            sha256sum "Spindle-${VERSION}-macos-arm64.dmg" > "Spindle-${VERSION}-macos-arm64.dmg.sha256"
+            sha256sum "Spindle-${VERSION}-macos-arm64.zip" > "Spindle-${VERSION}-macos-arm64.zip.sha256"
+          )
+
+          ls -lh release-assets
+          cat release-assets/*.sha256
+
+      - name: Upload macOS release workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-release-arm64
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag' || github.event.inputs.publish_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.release_tag }}
+          name: 留声 Spindle ${{ steps.meta.outputs.version }}
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

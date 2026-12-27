@@ -18,3 +18,7 @@ swift test --package-path macos
 # 打包原生 macOS 应用 (输出到 macos/dist/Spindle.app)
 bash macos/scripts/build-app.sh
 ```
+
+## CI 自动发布
+
+推送 `v*` 标签或手动触发 [`.github/workflows/release-macos.yml`](../.github/workflows/release-macos.yml) 时，会在 ARM64 Linux Runner（`ubuntu-24.04-arm`）上通过 [`owngoal-dev/xcodebuild-linux-action-arm64`](https://github.com/owngoal-dev/xcodebuild-linux-action-arm64) 完成单元测试、Release 编译、签名与打包，产出 `Spindle-<version>-macos-arm64.dmg`、`Spindle-<version>-macos-arm64.zip` 及其 `.sha256` 校验文件。

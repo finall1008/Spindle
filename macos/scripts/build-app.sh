@@ -2,11 +2,23 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO_ROOT="$(cd "$ROOT_DIR/.." && pwd)"
+GRADLE_FILE="$REPO_ROOT/app/build.gradle.kts"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/Spindle.app"
 CONTENTS="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
 RESOURCES_DIR="$CONTENTS/Resources"
+
+if [[ -z "${VERSION:-}" && -f "$GRADLE_FILE" ]]; then
+  VERSION="$(sed -nE 's/^ *versionName = "([^"]+)".*/\1/p' "$GRADLE_FILE" | head -n 1)"
+fi
+VERSION="${VERSION:-0.3.12}"
+
+if [[ -z "${BUILD_NUMBER:-}" && -f "$GRADLE_FILE" ]]; then
+  BUILD_NUMBER="$(sed -nE 's/^ *versionCode = ([0-9]+).*/\1/p' "$GRADLE_FILE" | head -n 1)"
+fi
+BUILD_NUMBER="${BUILD_NUMBER:-$VERSION}"
 
 cd "$ROOT_DIR"
 echo "=> 编译 Release 二进制..."
@@ -129,7 +141,7 @@ SWIFT
 iconutil -c icns "$ICONSET_DIR" -o "$RESOURCES_DIR/AppIcon.icns"
 rm -rf "$(dirname "$ICONSET_DIR")"
 
-cat > "$CONTENTS/Info.plist" <<'PLIST'
+cat > "$CONTENTS/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -151,9 +163,9 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.3.12</string>
+    <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>17</string>
+    <string>${BUILD_NUMBER}</string>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
     <key>NSHighResolutionCapable</key>
