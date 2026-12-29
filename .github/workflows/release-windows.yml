@@ -4,12 +4,17 @@ on:
   push:
     tags:
       - "v*"
+      - "windows-v*"
   workflow_dispatch:
     inputs:
       version:
         description: "Release version without leading 'v' (e.g. 0.3.13)"
         required: false
         default: "0.3.13"
+      release_tag:
+        description: "Target GitHub Release tag (optional, defaults to windows-v<version>)"
+        required: false
+        default: ""
       publish_release:
         description: "Publish artifacts to a GitHub Release"
         type: boolean
@@ -34,6 +39,7 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       release_tag: ${{ steps.meta.outputs.release_tag }}
+      release_name: ${{ steps.meta.outputs.release_name }}
       msix_artifact_id: ${{ steps.upload-unsigned-msix.outputs.artifact-id }}
       msix_filename: ${{ steps.meta.outputs.msix_filename }}
       portable_filename: ${{ steps.meta.outputs.portable_filename }}
@@ -52,14 +58,18 @@ jobs:
         run: |
           if ("${{ github.ref_type }}" -eq "tag") {
             $tag = "${{ github.ref_name }}"
-            $ver = $tag.TrimStart('v', 'V')
+            $ver = ($tag -replace '^(?i)windows-', '').TrimStart('v', 'V')
           } else {
-            $ver = "${{ github.event.inputs.version }}".Trim().TrimStart('v', 'V')
+            $ver = "${{ github.event.inputs.version }}".Trim() -replace '^(?i)windows-', ''
+            $ver = $ver.TrimStart('v', 'V')
             if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "0.3.13" }
-            $tag = "v$ver"
+            $inputTag = "${{ github.event.inputs.release_tag }}".Trim()
+            $tag = if ([string]::IsNullOrWhiteSpace($inputTag)) { "windows-v$ver" } else { $inputTag }
           }
+          $relName = if ($tag -match '^(?i)windows-') { "留声 Spindle $ver (Windows)" } else { "留声 Spindle $ver" }
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "release_tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "release_name=$relName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "msix_filename=Spindle-$ver-win-x64.msix" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "portable_filename=Spindle-$ver-win-x64-portable.zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
@@ -271,7 +281,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.build.outputs.release_tag }}
-          name: 留声 Spindle ${{ needs.build.outputs.version }}
+          name: ${{ needs.build.outputs.release_name }}
           fail_on_unmatched_files: true
           files: |
             release-assets/*

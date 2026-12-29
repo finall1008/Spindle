@@ -4,10 +4,15 @@ on:
   push:
     tags:
       - "v*"
+      - "macos-v*"
   workflow_dispatch:
     inputs:
       version:
         description: "Release version without leading 'v' (defaults to app/build.gradle.kts)"
+        required: false
+        default: ""
+      release_tag:
+        description: "Target GitHub Release tag (optional, defaults to macos-v<version>)"
         required: false
         default: ""
       publish_release:
@@ -36,6 +41,7 @@ jobs:
         id: meta
         env:
           INPUT_VERSION: ${{ github.event.inputs.version }}
+          INPUT_RELEASE_TAG: ${{ github.event.inputs.release_tag }}
         run: |
           set -euo pipefail
           gradle_version="$(sed -nE 's/^ *versionName = "([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
@@ -43,16 +49,21 @@ jobs:
 
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             release_tag="${GITHUB_REF_NAME}"
-            version="${release_tag#v}"
+            version="${release_tag#macos-}"
+            version="${version#v}"
             version="${version#V}"
           else
             raw_input="${INPUT_VERSION}"
             raw_input="${raw_input#"${raw_input%%[![:space:]]*}"}"
             raw_input="${raw_input%"${raw_input##*[![:space:]]}"}"
+            raw_input="${raw_input#macos-}"
             raw_input="${raw_input#v}"
             raw_input="${raw_input#V}"
             version="${raw_input:-$gradle_version}"
-            release_tag="v${version}"
+            raw_tag="${INPUT_RELEASE_TAG}"
+            raw_tag="${raw_tag#"${raw_tag%%[![:space:]]*}"}"
+            raw_tag="${raw_tag%"${raw_tag##*[![:space:]]}"}"
+            release_tag="${raw_tag:-macos-v${version}}"
           fi
 
           if [[ -z "$version" ]]; then
@@ -60,11 +71,17 @@ jobs:
             exit 1
           fi
           build_number="${gradle_code:-$version}"
+          if [[ "$release_tag" == macos-* ]]; then
+            release_name="留声 Spindle ${version} (macOS)"
+          else
+            release_name="留声 Spindle ${version}"
+          fi
 
           {
             echo "version=${version}"
             echo "build_number=${build_number}"
             echo "release_tag=${release_tag}"
+            echo "release_name=${release_name}"
           } >> "$GITHUB_OUTPUT"
           echo "Resolved macOS release metadata: version=${version}, build_number=${build_number}, tag=${release_tag}"
 
@@ -240,7 +257,7 @@ jobs:
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           tag_name: ${{ steps.meta.outputs.release_tag }}
-          name: 留声 Spindle ${{ steps.meta.outputs.version }}
+          name: ${{ steps.meta.outputs.release_name }}
           fail_on_unmatched_files: true
           files: |
             release-assets/*

@@ -13,7 +13,7 @@ RESOURCES_DIR="$CONTENTS/Resources"
 if [[ -z "${VERSION:-}" && -f "$GRADLE_FILE" ]]; then
   VERSION="$(sed -nE 's/^ *versionName = "([^"]+)".*/\1/p' "$GRADLE_FILE" | head -n 1)"
 fi
-VERSION="${VERSION:-0.3.13}"
+VERSION="${VERSION:-0.3.12}"
 
 if [[ -z "${BUILD_NUMBER:-}" && -f "$GRADLE_FILE" ]]; then
   BUILD_NUMBER="$(sed -nE 's/^ *versionCode = ([0-9]+).*/\1/p' "$GRADLE_FILE" | head -n 1)"

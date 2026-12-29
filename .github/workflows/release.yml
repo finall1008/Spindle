@@ -1,7 +1,7 @@
 name: Release
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "android-v*"]
   workflow_dispatch:
 permissions:
   contents: write
@@ -25,11 +25,22 @@ jobs:
         run: |
           set -euo pipefail
           version=$(sed -nE 's/^ *versionName = "([^"]+)".*/\1/p' app/build.gradle.kts)
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "tag $GITHUB_REF_NAME does not match versionName $version"; exit 1
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            if [ "$GITHUB_REF_NAME" != "v$version" ] && [ "$GITHUB_REF_NAME" != "android-v$version" ]; then
+              echo "tag $GITHUB_REF_NAME does not match versionName $version"; exit 1
+            fi
+            release_tag="$GITHUB_REF_NAME"
+          else
+            release_tag="android-v$version"
+          fi
+          if [[ "$release_tag" == android-* ]]; then
+            release_name="留声 Spindle $version (Android)"
+          else
+            release_name="留声 Spindle $version"
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "RELEASE_TAG=v$version" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$release_tag" >> "$GITHUB_ENV"
+          echo "RELEASE_NAME=$release_name" >> "$GITHUB_ENV"
       - name: Install Android SDK packages
         run: |
           set -euo pipefail
@@ -70,7 +81,7 @@ jobs:
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           target_commitish: ${{ github.sha }}
-          name: 留声 Spindle ${{ env.VERSION }}
+          name: ${{ env.RELEASE_NAME }}
           body_path: CHANGELOG.md
           make_latest: true
           fail_on_unmatched_files: true
