@@ -271,7 +271,7 @@ public sealed partial class HomePage : Page
     {
         if (sender is Border border)
         {
-            border.Background = (Brush)Application.Current.Resources["CardBackgroundFillColorSecondaryBrush"];
+            border.Background = App.ResolveThemeBrush(border, "CardBackgroundFillColorSecondaryBrush");
         }
     }
 
@@ -279,7 +279,7 @@ public sealed partial class HomePage : Page
     {
         if (sender is Border border)
         {
-            border.Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"];
+            border.Background = App.ResolveThemeBrush(border, "CardBackgroundFillColorDefaultBrush");
         }
     }
 

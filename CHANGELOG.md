@@ -1,10 +1,13 @@
-## 留声 Spindle 0.3.12
+## 留声 Spindle 0.3.13
 
-macOS 端底层升级至 `libmpv` 播放内核，全面补齐与 Android 端的功能对齐。
+修复 Windows 11 开启自动管理应用颜色（ACM）时暗色模式窗口发灰泛白的问题，并同步三端版本号至 0.3.13。
 
-- **音频内核与音效（macOS）**：播放引擎切换为全静态链接的 `libmpv`（`MPVKit 1.1.1`），支持全格式无损解码与原生无缝播放（Gapless）；新增 10 段图形均衡器（含 9 种预设、可拖拽贝塞尔频响曲线与全局前级增益）及 ReplayGain 响度均衡（关闭 / 按曲目 / 按专辑，对齐 -14 LUFS 基准与无标签回退增益）。
-- **单流边听边存与离线下载（macOS）**：新增本地单流 HTTP Range 缓存代理，直连播放边播边存不重复消耗带宽；重构离线下载为 2 并发持久化队列，支持真实百分比进度、应用重启自动续传、单曲取消、失败重试、专辑一键删除离线与封面 300 MB 磁盘 LRU 淘汰。
-- **歌词、交互与布局打磨（macOS）**：新增原生菜单栏实时歌词（`MenuBarExtra`，默认关闭）、32 首歌词内存缓存与手动滚动防抢跟随；补齐首页「随便听听」、专辑多碟分组与流派、艺术家热门歌曲、歌单多选批量移除与排序二次确认、添加歌单查重与四宫格封面、全屏正在播放页跳转/快捷菜单/`Esc` 收起、队列仅清空后续及多词分词搜索；修复开关右侧歌词/队列面板时左侧边栏闪缩跳动与底部进度条溢出问题。
-- **Android 端**：与 0.3.11 功能保持一致，同步版本号至 0.3.12。
+- **Windows 端（WinUI 3）**：
+  - 修复在 Windows 11 开启 ACM（自动管理应用颜色）的宽色域屏幕上，暗色模式主内容区（`NavigationViewContentBackground` / `LayerFillColorDefaultBrush`）、卡片（`CardBackgroundFillColorDefaultBrush` / `SettingsCard` / `SettingsExpander`）与悬浮 Acrylic 播放条因 8-bit sRGB 半透明灰白底被传递函数抬亮而出现发灰发雾的问题（此前按 `Win+Shift+S` 截图回读时发灰消失）。
+  - 暗色主题下将大面积背景层与卡片覆写为低 RGB 深黑半透明并配合 1px 细边框撑开层次，压低 Acrylic 深色底色与亮度混合权重，让原生 `MicaAlt` 材质色彩渐变自然透出；同步保留浅色模式与高对比度模式原版系统画刷。
+  - 将沉浸式「正在播放」页的队列面板与玻璃按钮从高白低透明遮罩改为低 RGB 深色烟熏玻璃，消除 Win2D 动态流光背景上的泛白雾感；修复应用内手动切换浅/深色主题时首页固定歌单悬停与智能歌单规则卡的画刷解析。
+  - **MSIX 安装版（推荐，带自签名证书与 DigiCert 时间戳）**：首次安装请下载 `Spindle-0.3.13-win-x64.msix`、`Spindle.cer` 和 `install-msix.ps1` 到同一目录，右键 `install-msix.ps1` 选择「使用 PowerShell 运行」（证书指纹 `85B26B39183AC848FC7B54BA89E0BE896D3702D5`）；已信任证书的机器直接双击 `.msix` 即可无损覆盖升级。
+  - **免安装便携版**：下载 `Spindle-0.3.13-win-x64-portable.zip` 解压运行 `Spindle.exe`。
+- **macOS / Android 端**：与 0.3.12 功能保持一致，同步版本号至 0.3.13。
 
-系统要求：Android 13 及以上；macOS 26 及以上（Apple Silicon）。
+系统要求：Android 13 及以上；macOS 26 及以上（Apple Silicon）；Windows 10 (2004 / 19041) / Windows 11 x64。

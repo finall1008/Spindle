@@ -31,8 +31,8 @@
                     Click="OnCollapseClick"
                     Padding="14,7"
                     CornerRadius="18"
-                    Background="#22FFFFFF"
-                    BorderBrush="#30FFFFFF"
+                    Background="#5212121C"
+                    BorderBrush="#2EFFFFFF"
                     BorderThickness="1"
                     Foreground="White"
                     VerticalAlignment="Center"
@@ -58,8 +58,8 @@
                         Width="36"
                         Height="34"
                         CornerRadius="17"
-                        Background="#22FFFFFF"
-                        BorderBrush="#30FFFFFF"
+                        Background="#5212121C"
+                        BorderBrush="#2EFFFFFF"
                         BorderThickness="1"
                         ToolTipService.ToolTip="均衡器、播放倍速与定时停止">
                         <Button.Flyout>
@@ -74,8 +74,8 @@
                         Width="36"
                         Height="34"
                         CornerRadius="17"
-                        Background="#22FFFFFF"
-                        BorderBrush="#30FFFFFF"
+                        Background="#5212121C"
+                        BorderBrush="#2EFFFFFF"
                         BorderThickness="1"
                         Visibility="Collapsed"
                         ToolTipService.ToolTip="更多操作">
@@ -87,7 +87,7 @@
 
                     <Border
                         CornerRadius="18"
-                        Background="#1AFFFFFF"
+                        Background="#48101018"
                         BorderBrush="#26FFFFFF"
                         BorderThickness="1"
                         Padding="4,1">
@@ -214,8 +214,8 @@
                         <Border
                             x:Name="SpecBadge"
                             CornerRadius="12"
-                            Background="#20FFFFFF"
-                            BorderBrush="#24FFFFFF"
+                            Background="#4C12121C"
+                            BorderBrush="#26FFFFFF"
                             BorderThickness="1"
                             Padding="10,3"
                             Margin="0,3,0,0"
@@ -302,7 +302,7 @@
                             Width="56"
                             Height="56"
                             CornerRadius="28"
-                            Background="#28FFFFFF"
+                            Background="#66181824"
                             BorderBrush="#3CFFFFFF"
                             BorderThickness="1"
                             ToolTipService.ToolTip="播放 / 暂停">
@@ -366,8 +366,8 @@
                     <Border
                         x:Name="OverlayQueueContainer"
                         CornerRadius="16"
-                        Background="#14FFFFFF"
-                        BorderBrush="#22FFFFFF"
+                        Background="#52101018"
+                        BorderBrush="#24FFFFFF"
                         BorderThickness="1"
                         Margin="0,16,0,16"
                         Visibility="Collapsed">

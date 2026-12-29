@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading 'v' (e.g. 0.3.12)"
+        description: "Release version without leading 'v' (e.g. 0.3.13)"
         required: false
-        default: "0.3.12"
+        default: "0.3.13"
       publish_release:
         description: "Publish artifacts to a GitHub Release"
         type: boolean
@@ -55,7 +55,7 @@ jobs:
             $ver = $tag.TrimStart('v', 'V')
           } else {
             $ver = "${{ github.event.inputs.version }}".Trim().TrimStart('v', 'V')
-            if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "0.3.12" }
+            if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "0.3.13" }
             $tag = "v$ver"
           }
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append

@@ -8,6 +8,192 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
+
+            <ResourceDictionary.ThemeDictionaries>
+                <!--
+                    Windows 11 ACM (Auto Color Management) composites DWM in FP16 linear scRGB, while WinUI 3
+                    renders XAML into an 8-bit sRGB surface over MicaBackdrop. Stock dark-theme translucent
+                    gray/white fills (#4C3A3A3A, #733A3A3A, #0DFFFFFF, #2C2C2C Acrylic) get transfer-function
+                    lifted into a milky gray fog (which disappears on Win+Shift+S 8-bit WGC readback).
+                    Lowering dark surface RGB & opacity keeps premultiplied RGB near black so Mica Alt shines
+                    through cleanly, using crisp 1px hairline borders for hierarchy.
+                -->
+                <!--
+                    Use Default (WinUI 3's dark theme key, matching XamlControlsResources) alongside explicit
+                    Light and HighContrast dictionaries so every theme resolves deterministically.
+                -->
+                <ResourceDictionary x:Key="Default">
+                    <Color x:Key="LayerFillColorDefault">#48141418</Color>
+                    <Color x:Key="LayerFillColorAlt">#38141418</Color>
+                    <Color x:Key="LayerOnAcrylicFillColorDefault">#30141418</Color>
+                    <Color x:Key="LayerOnMicaBaseAltFillColorDefault">#52141418</Color>
+                    <Color x:Key="LayerOnMicaBaseAltFillColorSecondary">#38141418</Color>
+                    <Color x:Key="LayerOnMicaBaseAltFillColorTertiary">#FF1A1A20</Color>
+
+                    <Color x:Key="CardBackgroundFillColorDefault">#5816161C</Color>
+                    <Color x:Key="CardBackgroundFillColorSecondary">#46121218</Color>
+                    <Color x:Key="CardStrokeColorDefault">#18FFFFFF</Color>
+
+                    <SolidColorBrush x:Key="LayerFillColorDefaultBrush" Color="{StaticResource LayerFillColorDefault}" />
+                    <SolidColorBrush x:Key="LayerFillColorAltBrush" Color="{StaticResource LayerFillColorAlt}" />
+                    <SolidColorBrush x:Key="LayerOnAcrylicFillColorDefaultBrush" Color="{StaticResource LayerOnAcrylicFillColorDefault}" />
+                    <SolidColorBrush x:Key="LayerOnMicaBaseAltFillColorDefaultBrush" Color="{StaticResource LayerOnMicaBaseAltFillColorDefault}" />
+                    <SolidColorBrush x:Key="LayerOnMicaBaseAltFillColorSecondaryBrush" Color="{StaticResource LayerOnMicaBaseAltFillColorSecondary}" />
+                    <SolidColorBrush x:Key="LayerOnMicaBaseAltFillColorTertiaryBrush" Color="{StaticResource LayerOnMicaBaseAltFillColorTertiary}" />
+
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="{StaticResource CardBackgroundFillColorDefault}" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorSecondaryBrush" Color="{StaticResource CardBackgroundFillColorSecondary}" />
+                    <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="{StaticResource CardStrokeColorDefault}" />
+
+                    <!-- Re-bind StaticResource aliases from XamlControlsResources & CommunityToolkit SettingsControls -->
+                    <SolidColorBrush x:Key="NavigationViewContentBackground" Color="{StaticResource LayerFillColorDefault}" />
+                    <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="{StaticResource CardStrokeColorDefault}" />
+                    <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="{StaticResource LayerFillColorAlt}" />
+
+                    <SolidColorBrush x:Key="ExpanderBackground" Color="{StaticResource CardBackgroundFillColorDefault}" />
+                    <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="{StaticResource CardBackgroundFillColorDefault}" />
+                    <SolidColorBrush x:Key="ExpanderContentBackground" Color="{StaticResource CardBackgroundFillColorSecondary}" />
+                    <SolidColorBrush x:Key="ExpanderDropDownBackground" Color="{StaticResource CardBackgroundFillColorSecondary}" />
+
+                    <SolidColorBrush x:Key="SettingsCardBackground" Color="{StaticResource CardBackgroundFillColorDefault}" />
+                    <SolidColorBrush x:Key="SettingsCardBackgroundPointerOver" Color="#6A1C1C24" />
+                    <SolidColorBrush x:Key="SettingsCardBackgroundPressed" Color="#4A121218" />
+                    <SolidColorBrush x:Key="SettingsCardBackgroundDisabled" Color="#38121218" />
+                    <SolidColorBrush x:Key="SettingsCardBorderBrush" Color="{StaticResource CardStrokeColorDefault}" />
+
+                    <!-- Deep dark Acrylic brushes (avoid stock #2C2C2C gray wash on ACM) -->
+                    <AcrylicBrush
+                        x:Key="AcrylicBackgroundFillColorDefaultBrush"
+                        TintColor="#141418"
+                        TintOpacity="0.62"
+                        TintLuminosityOpacity="0.78"
+                        FallbackColor="#1A1A20" />
+                    <AcrylicBrush
+                        x:Key="AcrylicInAppFillColorDefaultBrush"
+                        TintColor="#141418"
+                        TintOpacity="0.62"
+                        TintLuminosityOpacity="0.78"
+                        FallbackColor="#1A1A20" />
+                    <AcrylicBrush
+                        x:Key="AcrylicBackgroundFillColorBaseBrush"
+                        TintColor="#101014"
+                        TintOpacity="0.72"
+                        TintLuminosityOpacity="0.82"
+                        FallbackColor="#16161C" />
+                    <AcrylicBrush
+                        x:Key="AcrylicInAppFillColorBaseBrush"
+                        TintColor="#101014"
+                        TintOpacity="0.72"
+                        TintLuminosityOpacity="0.82"
+                        FallbackColor="#16161C" />
+
+                    <StaticResource x:Key="NavigationViewDefaultPaneBackground" ResourceKey="AcrylicInAppFillColorDefaultBrush" />
+                    <StaticResource x:Key="FlyoutPresenterBackground" ResourceKey="AcrylicInAppFillColorDefaultBrush" />
+                    <StaticResource x:Key="ComboBoxDropDownBackground" ResourceKey="AcrylicInAppFillColorDefaultBrush" />
+                    <StaticResource x:Key="AutoSuggestBoxSuggestionsListBackground" ResourceKey="AcrylicBackgroundFillColorDefaultBrush" />
+                    <StaticResource x:Key="ToolTipBackgroundBrush" ResourceKey="AcrylicInAppFillColorDefaultBrush" />
+                    <StaticResource x:Key="CommandBarBackgroundOpen" ResourceKey="AcrylicInAppFillColorDefaultBrush" />
+                    <StaticResource x:Key="CommandBarOverflowPresenterBackground" ResourceKey="AcrylicInAppFillColorDefaultBrush" />
+                    <StaticResource x:Key="TeachingTipTransientBackground" ResourceKey="AcrylicInAppFillColorDefaultBrush" />
+                </ResourceDictionary>
+
+                <!-- Preserve stock WinUI 3 Light theme values -->
+                <ResourceDictionary x:Key="Light">
+                    <Color x:Key="LayerFillColorDefault">#80FFFFFF</Color>
+                    <Color x:Key="LayerFillColorAlt">#FFFFFFFF</Color>
+                    <Color x:Key="LayerOnAcrylicFillColorDefault">#40FFFFFF</Color>
+                    <Color x:Key="LayerOnMicaBaseAltFillColorDefault">#B3FFFFFF</Color>
+                    <Color x:Key="LayerOnMicaBaseAltFillColorSecondary">#0A000000</Color>
+                    <Color x:Key="LayerOnMicaBaseAltFillColorTertiary">#FFF9F9F9</Color>
+
+                    <Color x:Key="CardBackgroundFillColorDefault">#B3FFFFFF</Color>
+                    <Color x:Key="CardBackgroundFillColorSecondary">#80F6F6F6</Color>
+                    <Color x:Key="CardStrokeColorDefault">#0F000000</Color>
+
+                    <SolidColorBrush x:Key="LayerFillColorDefaultBrush" Color="{StaticResource LayerFillColorDefault}" />
+                    <SolidColorBrush x:Key="LayerFillColorAltBrush" Color="{StaticResource LayerFillColorAlt}" />
+                    <SolidColorBrush x:Key="LayerOnAcrylicFillColorDefaultBrush" Color="{StaticResource LayerOnAcrylicFillColorDefault}" />
+                    <SolidColorBrush x:Key="LayerOnMicaBaseAltFillColorDefaultBrush" Color="{StaticResource LayerOnMicaBaseAltFillColorDefault}" />
+                    <SolidColorBrush x:Key="LayerOnMicaBaseAltFillColorSecondaryBrush" Color="{StaticResource LayerOnMicaBaseAltFillColorSecondary}" />
+                    <SolidColorBrush x:Key="LayerOnMicaBaseAltFillColorTertiaryBrush" Color="{StaticResource LayerOnMicaBaseAltFillColorTertiary}" />
+
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="{StaticResource CardBackgroundFillColorDefault}" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorSecondaryBrush" Color="{StaticResource CardBackgroundFillColorSecondary}" />
+                    <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="{StaticResource CardStrokeColorDefault}" />
+
+                    <SolidColorBrush x:Key="NavigationViewContentBackground" Color="{StaticResource LayerFillColorDefault}" />
+                    <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="{StaticResource CardStrokeColorDefault}" />
+                    <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="{StaticResource LayerFillColorAlt}" />
+
+                    <SolidColorBrush x:Key="ExpanderBackground" Color="{StaticResource CardBackgroundFillColorDefault}" />
+                    <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="{StaticResource CardBackgroundFillColorDefault}" />
+                    <SolidColorBrush x:Key="ExpanderContentBackground" Color="{StaticResource CardBackgroundFillColorSecondary}" />
+                    <SolidColorBrush x:Key="ExpanderDropDownBackground" Color="{StaticResource CardBackgroundFillColorSecondary}" />
+
+                    <SolidColorBrush x:Key="SettingsCardBackground" Color="{StaticResource CardBackgroundFillColorDefault}" />
+                    <SolidColorBrush x:Key="SettingsCardBackgroundPointerOver" Color="#80F9F9F9" />
+                    <SolidColorBrush x:Key="SettingsCardBackgroundPressed" Color="#4DF9F9F9" />
+                    <SolidColorBrush x:Key="SettingsCardBackgroundDisabled" Color="#4DF9F9F9" />
+                    <SolidColorBrush x:Key="SettingsCardBorderBrush" Color="{StaticResource CardStrokeColorDefault}" />
+
+                    <AcrylicBrush x:Key="AcrylicBackgroundFillColorDefaultBrush" TintColor="#FCFCFC" TintOpacity="0.0" FallbackColor="#F9F9F9" />
+                    <AcrylicBrush x:Key="AcrylicInAppFillColorDefaultBrush" TintColor="#FCFCFC" TintOpacity="0.0" FallbackColor="#F9F9F9" />
+                    <AcrylicBrush x:Key="AcrylicBackgroundFillColorBaseBrush" TintColor="#F3F3F3" TintOpacity="0.0" FallbackColor="#EEEEEE" />
+                    <AcrylicBrush x:Key="AcrylicInAppFillColorBaseBrush" TintColor="#F3F3F3" TintOpacity="0.0" FallbackColor="#EEEEEE" />
+
+                    <StaticResource x:Key="NavigationViewDefaultPaneBackground" ResourceKey="AcrylicInAppFillColorDefaultBrush" />
+                    <StaticResource x:Key="FlyoutPresenterBackground" ResourceKey="AcrylicInAppFillColorDefaultBrush" />
+                    <StaticResource x:Key="ComboBoxDropDownBackground" ResourceKey="AcrylicInAppFillColorDefaultBrush" />
+                    <StaticResource x:Key="AutoSuggestBoxSuggestionsListBackground" ResourceKey="AcrylicBackgroundFillColorDefaultBrush" />
+                    <StaticResource x:Key="ToolTipBackgroundBrush" ResourceKey="AcrylicInAppFillColorDefaultBrush" />
+                    <StaticResource x:Key="CommandBarBackgroundOpen" ResourceKey="AcrylicInAppFillColorDefaultBrush" />
+                    <StaticResource x:Key="CommandBarOverflowPresenterBackground" ResourceKey="AcrylicInAppFillColorDefaultBrush" />
+                    <StaticResource x:Key="TeachingTipTransientBackground" ResourceKey="AcrylicInAppFillColorDefaultBrush" />
+                </ResourceDictionary>
+
+                <!-- Preserve stock WinUI 3 HighContrast system colors -->
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="LayerFillColorDefaultBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="LayerFillColorAltBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="LayerOnAcrylicFillColorDefaultBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="LayerOnMicaBaseAltFillColorDefaultBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="LayerOnMicaBaseAltFillColorSecondaryBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="LayerOnMicaBaseAltFillColorTertiaryBrush" Color="{ThemeResource SystemColorWindowColor}" />
+
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorSecondaryBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+
+                    <SolidColorBrush x:Key="NavigationViewContentBackground" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="Transparent" />
+                    <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="Transparent" />
+
+                    <SolidColorBrush x:Key="ExpanderBackground" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                    <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                    <SolidColorBrush x:Key="ExpanderContentBackground" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="ExpanderDropDownBackground" Color="{ThemeResource SystemColorWindowColor}" />
+
+                    <SolidColorBrush x:Key="SettingsCardBackground" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="SettingsCardBackgroundPointerOver" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="SettingsCardBackgroundPressed" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="SettingsCardBackgroundDisabled" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="SettingsCardBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+
+                    <SolidColorBrush x:Key="AcrylicBackgroundFillColorDefaultBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="AcrylicInAppFillColorDefaultBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="AcrylicBackgroundFillColorBaseBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="AcrylicInAppFillColorBaseBrush" Color="{ThemeResource SystemColorWindowColor}" />
+
+                    <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                    <SolidColorBrush x:Key="FlyoutPresenterBackground" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                    <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBackground" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                    <SolidColorBrush x:Key="ToolTipBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="CommandBarBackgroundOpen" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                    <SolidColorBrush x:Key="CommandBarOverflowPresenterBackground" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                    <SolidColorBrush x:Key="TeachingTipTransientBackground" Color="{ThemeResource SystemColorWindowColor}" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

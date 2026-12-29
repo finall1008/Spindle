@@ -199,8 +199,8 @@ public sealed partial class SmartPlaylistEditorDialog : ContentDialog
         {
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(8),
-            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            Background = App.ResolveThemeBrush(this, "CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = App.ResolveThemeBrush(this, "CardStrokeColorDefaultBrush"),
             BorderThickness = new Thickness(1),
             Child = grid
         };
