@@ -1,9 +1,13 @@
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Markup;
+using Microsoft.UI.Xaml.Media;
 using Spindle.App.Services;
 using Spindle.App.Views;
 using Windows.Graphics;
+using Windows.UI;
 using WinRT.Interop;
 
 namespace Spindle.App;
@@ -13,12 +17,18 @@ public sealed partial class MainWindow : Window
     private readonly AppModel _appModel;
     private readonly SmtcService _smtc;
     private readonly TrayAndLyricsService _trayAndLyrics;
+    private readonly Dictionary<(ElementTheme Theme, string Key), Border> _themeBrushProbes = new();
     private bool _forceExit;
+
+    public ElementTheme CurrentActualTheme => RootHost.ActualTheme;
 
     public MainWindow(AppModel appModel)
     {
         InitializeComponent();
         _appModel = appModel;
+
+        (Application.Current as App)?.RegisterThemeWindow(this);
+        Closed += OnWindowClosed;
 
         ConfigureWindowChrome();
 
@@ -31,6 +41,72 @@ public sealed partial class MainWindow : Window
 
         ApplyTheme();
         UpdateRootPage();
+    }
+
+    /// <summary>
+    /// Resolves a WinUI system theme brush (from XamlControlsResources) for the requested
+    /// <paramref name="theme"/> using live visual-tree <c>{ThemeResource}</c> probes.
+    /// This avoids WinUI 3's limitation where direct <c>Application.Current.Resources</c>
+    /// lookups stay pinned to the startup <see cref="ApplicationTheme"/> after runtime OS or
+    /// in-app theme changes.
+    /// </summary>
+    internal bool TryResolveSystemThemeBrush(ElementTheme theme, string resourceKey, out Brush brush)
+    {
+        var effectiveTheme = theme == ElementTheme.Light ? ElementTheme.Light : ElementTheme.Dark;
+        var cacheKey = (effectiveTheme, resourceKey);
+        if (_themeBrushProbes.TryGetValue(cacheKey, out var cached) && cached.Background is { } cachedBrush)
+        {
+            brush = cachedBrush;
+            return true;
+        }
+
+        if (!IsSafeResourceKey(resourceKey))
+        {
+            brush = null!;
+            return false;
+        }
+
+        try
+        {
+            var host = effectiveTheme == ElementTheme.Light ? ThemeProbeLightHost : ThemeProbeDarkHost;
+            var opposite = effectiveTheme == ElementTheme.Light ? ElementTheme.Dark : ElementTheme.Light;
+            var xaml = $"<Border xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" Background=\"{{ThemeResource {resourceKey}}}\" />";
+            if (XamlReader.Load(xaml) is Border probe)
+            {
+                host.Children.Add(probe);
+                // Force immediate ThemeResource re-evaluation in the probe host's theme scope.
+                probe.RequestedTheme = opposite;
+                probe.RequestedTheme = effectiveTheme;
+                _themeBrushProbes[cacheKey] = probe;
+                if (probe.Background is { } resolved)
+                {
+                    brush = resolved;
+                    return true;
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        brush = null!;
+        return false;
+    }
+
+    private static bool IsSafeResourceKey(string key)
+    {
+        if (string.IsNullOrEmpty(key)) return false;
+        foreach (var ch in key)
+        {
+            if (!char.IsAsciiLetterOrDigit(ch) && ch is not ('_' or '.'))
+                return false;
+        }
+        return true;
+    }
+
+    private void OnWindowClosed(object sender, WindowEventArgs args)
+    {
+        (Application.Current as App)?.UnregisterThemeWindow(this);
     }
 
     private void OnAppModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -81,16 +157,28 @@ public sealed partial class MainWindow : Window
             {
                 titleBar.ButtonForegroundColor = Colors.White;
                 titleBar.ButtonHoverForegroundColor = Colors.White;
+                titleBar.ButtonPressedForegroundColor = Color.FromArgb(200, 255, 255, 255);
+                titleBar.ButtonInactiveForegroundColor = Color.FromArgb(140, 255, 255, 255);
+                titleBar.ButtonHoverBackgroundColor = Color.FromArgb(24, 255, 255, 255);
+                titleBar.ButtonPressedBackgroundColor = Color.FromArgb(16, 255, 255, 255);
             }
             else if (theme == ElementTheme.Light)
             {
                 titleBar.ButtonForegroundColor = Colors.Black;
                 titleBar.ButtonHoverForegroundColor = Colors.Black;
+                titleBar.ButtonPressedForegroundColor = Color.FromArgb(180, 0, 0, 0);
+                titleBar.ButtonInactiveForegroundColor = Color.FromArgb(120, 0, 0, 0);
+                titleBar.ButtonHoverBackgroundColor = Color.FromArgb(18, 0, 0, 0);
+                titleBar.ButtonPressedBackgroundColor = Color.FromArgb(12, 0, 0, 0);
             }
             else
             {
                 titleBar.ButtonForegroundColor = null;
                 titleBar.ButtonHoverForegroundColor = null;
+                titleBar.ButtonPressedForegroundColor = null;
+                titleBar.ButtonInactiveForegroundColor = null;
+                titleBar.ButtonHoverBackgroundColor = null;
+                titleBar.ButtonPressedBackgroundColor = null;
             }
         }
     }

@@ -286,6 +286,7 @@ public sealed partial class SettingsPage : Page
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
+            RequestedTheme = AppModel.Current?.RequestedTheme ?? ElementTheme.Default,
             Style = Application.Current.Resources["DefaultContentDialogStyle"] as Style,
             Title = "确认退出登录？",
             Content = "退出后将清除本地音乐库索引、播放队列与离线下载。",

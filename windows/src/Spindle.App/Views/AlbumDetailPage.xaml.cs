@@ -20,6 +20,7 @@ public sealed partial class AlbumDetailPage : Page
         InitializeComponent();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        ActualThemeChanged += (_, _) => RefreshDownloadButton();
     }
 
     public void LoadAlbum(string albumId)
@@ -134,14 +135,14 @@ public sealed partial class AlbumDetailPage : Page
         if (allDownloaded)
         {
             DownloadButtonIcon.Glyph = "\uE930";
-            DownloadButtonIcon.Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"];
+            DownloadButtonIcon.Foreground = App.ResolveThemeBrush(this, "AccentTextFillColorPrimaryBrush");
             DownloadButtonText.Text = "已下载";
             ToolTipService.SetToolTip(DownloadButton, "删除专辑离线下载");
         }
         else
         {
             DownloadButtonIcon.Glyph = "\uE896";
-            DownloadButtonIcon.Foreground = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+            DownloadButtonIcon.ClearValue(IconElement.ForegroundProperty);
             DownloadButtonText.Text = "下载";
             ToolTipService.SetToolTip(DownloadButton, "下载专辑");
         }
@@ -168,7 +169,7 @@ public sealed partial class AlbumDetailPage : Page
                     Text = $"碟 {discNo}",
                     FontSize = 14,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                    Style = (Style)Application.Current.Resources["SecondaryTextBlockStyle"],
                     Margin = new Thickness(12, i == 0 ? 4 : 16, 12, 6)
                 };
                 TracksPanel.Children.Add(header);
@@ -237,6 +238,7 @@ public sealed partial class AlbumDetailPage : Page
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
+            RequestedTheme = AppModel.Current?.RequestedTheme ?? ElementTheme.Default,
             Title = "删除专辑离线下载？",
             Content = $"将移除「{_album.Name}」已下载的 {_tracks.Count} 首离线音频文件，不影响服务器上的原始曲目。",
             PrimaryButtonText = "删除",

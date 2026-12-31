@@ -63,7 +63,11 @@ public sealed partial class LyricsPaneView : UserControl
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         SizeChanged += OnPaneSizeChanged;
-        ActualThemeChanged += (_, _) => ApplyAllLineStyles();
+        ActualThemeChanged += (_, _) =>
+        {
+            ApplyLayoutStyle();
+            ApplyAllLineStyles();
+        };
         RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => RefreshIfNeeded());
     }
 
@@ -494,12 +498,5 @@ public sealed partial class LyricsPaneView : UserControl
         }
     }
 
-    private static Brush GetResourceBrush(string key)
-    {
-        if (Application.Current?.Resources.TryGetValue(key, out var val) == true && val is Brush brush)
-        {
-            return brush;
-        }
-        return new SolidColorBrush(Colors.Gray);
-    }
+    private Brush GetResourceBrush(string key) => App.ResolveThemeBrush(this, key);
 }

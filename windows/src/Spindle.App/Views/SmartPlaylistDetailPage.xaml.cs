@@ -210,6 +210,7 @@ public sealed partial class SmartPlaylistDetailPage : Page
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
+            RequestedTheme = AppModel.Current?.RequestedTheme ?? ElementTheme.Default,
             Style = Application.Current.Resources["DefaultContentDialogStyle"] as Style,
             Title = $"删除智能歌单「{sp.Name}」？",
             Content = "删除后将无法恢复该智能歌单的筛选规则。",

@@ -78,8 +78,7 @@
                             <Border
                                 CornerRadius="14"
                                 Padding="10"
-                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                Style="{StaticResource CardBorderStyle}"
                                 BorderThickness="1"
                                 Tag="{x:Bind}"
                                 PointerEntered="OnPinnedCardPointerEntered"

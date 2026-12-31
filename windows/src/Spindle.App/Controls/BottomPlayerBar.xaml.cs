@@ -376,14 +376,7 @@ public sealed partial class BottomPlayerBar : UserControl
         QueueInspectorButton.Background = queueActive ? activeBg : TransparentBrush;
     }
 
-    private static Brush GetResourceBrush(string key)
-    {
-        if (Application.Current?.Resources.TryGetValue(key, out var val) == true && val is Brush brush)
-        {
-            return brush;
-        }
-        return new SolidColorBrush(Colors.Gray);
-    }
+    private Brush GetResourceBrush(string key) => App.ResolveThemeBrush(this, key);
 
     // MARK: - Event Handlers
 

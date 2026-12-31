@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading 'v' (e.g. 0.3.13)"
+        description: "Release version without leading 'v' (e.g. 0.3.14)"
         required: false
-        default: "0.3.13"
+        default: "0.3.14"
       release_tag:
         description: "Target GitHub Release tag (optional, defaults to windows-v<version>)"
         required: false
@@ -62,7 +62,7 @@ jobs:
           } else {
             $ver = "${{ github.event.inputs.version }}".Trim() -replace '^(?i)windows-', ''
             $ver = $ver.TrimStart('v', 'V')
-            if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "0.3.13" }
+            if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "0.3.14" }
             $inputTag = "${{ github.event.inputs.release_tag }}".Trim()
             $tag = if ([string]::IsNullOrWhiteSpace($inputTag)) { "windows-v$ver" } else { $inputTag }
           }
@@ -282,6 +282,8 @@ jobs:
         with:
           tag_name: ${{ needs.build.outputs.release_tag }}
           name: ${{ needs.build.outputs.release_name }}
+          body_path: CHANGELOG.md
+          make_latest: true
           fail_on_unmatched_files: true
           files: |
             release-assets/*

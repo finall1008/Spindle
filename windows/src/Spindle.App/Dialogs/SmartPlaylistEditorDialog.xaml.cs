@@ -133,7 +133,7 @@ public sealed partial class SmartPlaylistEditorDialog : ContentDialog
             {
                 Glyph = "\uE738",
                 FontSize = 14,
-                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+                Style = (Style)Application.Current.Resources["SecondaryFontIconStyle"]
             }
         };
         ToolTipService.SetToolTip(deleteBtn, "删除规则");
@@ -199,8 +199,7 @@ public sealed partial class SmartPlaylistEditorDialog : ContentDialog
         {
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(8),
-            Background = App.ResolveThemeBrush(this, "CardBackgroundFillColorDefaultBrush"),
-            BorderBrush = App.ResolveThemeBrush(this, "CardStrokeColorDefaultBrush"),
+            Style = (Style)Application.Current.Resources["CardBorderStyle"],
             BorderThickness = new Thickness(1),
             Child = grid
         };

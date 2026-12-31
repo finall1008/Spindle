@@ -25,12 +25,20 @@ public sealed partial class HomePage : Page
     private int _lastAlbumCount = -1;
     private List<Track> _mostPlayedTracks = [];
     private List<Track> _recentTracks = [];
+    private Border? _hoveredPinnedCard;
 
     public HomePage()
     {
         InitializeComponent();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        ActualThemeChanged += (_, _) =>
+        {
+            if (_hoveredPinnedCard is { IsLoaded: true } border)
+            {
+                border.Background = App.ResolveThemeBrush(border, "CardBackgroundFillColorSecondaryBrush");
+            }
+        };
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -47,6 +55,7 @@ public sealed partial class HomePage : Page
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _hoveredPinnedCard = null;
         if (_subscribed && AppModel.Current is { } app)
         {
             _subscribed = false;
@@ -127,6 +136,7 @@ public sealed partial class HomePage : Page
             }
         }
 
+        _hoveredPinnedCard = null;
         PinnedSection.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         PinnedRepeater.ItemsSource = items;
     }
@@ -271,6 +281,7 @@ public sealed partial class HomePage : Page
     {
         if (sender is Border border)
         {
+            _hoveredPinnedCard = border;
             border.Background = App.ResolveThemeBrush(border, "CardBackgroundFillColorSecondaryBrush");
         }
     }
@@ -279,7 +290,11 @@ public sealed partial class HomePage : Page
     {
         if (sender is Border border)
         {
-            border.Background = App.ResolveThemeBrush(border, "CardBackgroundFillColorDefaultBrush");
+            if (ReferenceEquals(_hoveredPinnedCard, border))
+            {
+                _hoveredPinnedCard = null;
+            }
+            border.ClearValue(Border.BackgroundProperty);
         }
     }
 

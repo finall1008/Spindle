@@ -25,15 +25,17 @@ public sealed class QueueTrackItem : INotifyPropertyChanged
     private int _queueIndex;
     private bool _isCurrent;
     private bool _isDarkOverlay;
+    private ElementTheme _theme;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public QueueTrackItem(Track track, int queueIndex, bool isCurrent, bool isDarkOverlay)
+    public QueueTrackItem(Track track, int queueIndex, bool isCurrent, bool isDarkOverlay, ElementTheme theme)
     {
         _track = track;
         _queueIndex = queueIndex;
         _isCurrent = isCurrent;
         _isDarkOverlay = isDarkOverlay;
+        _theme = theme;
     }
 
     public Track Track => _track;
@@ -53,18 +55,18 @@ public sealed class QueueTrackItem : INotifyPropertyChanged
         {
             if (_isCurrent)
             {
-                return GetResourceBrush("AccentTextFillColorPrimaryBrush", DarkPrimaryBrush);
+                return App.ResolveThemeBrush(_isDarkOverlay ? ElementTheme.Dark : _theme, "AccentTextFillColorPrimaryBrush");
             }
             return _isDarkOverlay
                 ? DarkPrimaryBrush
-                : GetResourceBrush("TextFillColorPrimaryBrush", DarkPrimaryBrush);
+                : App.ResolveThemeBrush(_theme, "TextFillColorPrimaryBrush");
         }
     }
 
     public Brush SubtitleForeground =>
         _isDarkOverlay
             ? DarkSecondaryBrush
-            : GetResourceBrush("TextFillColorSecondaryBrush", DarkSecondaryBrush);
+            : App.ResolveThemeBrush(_theme, "TextFillColorSecondaryBrush");
 
     public Brush RowBackground
     {
@@ -73,20 +75,21 @@ public sealed class QueueTrackItem : INotifyPropertyChanged
             if (!_isCurrent) return TransparentBrush;
             return _isDarkOverlay
                 ? DarkActiveRowBrush
-                : GetResourceBrush("SubtleFillColorSecondaryBrush", DarkActiveRowBrush);
+                : App.ResolveThemeBrush(_theme, "SubtleFillColorSecondaryBrush");
         }
     }
 
-    public void Update(Track track, int queueIndex, bool isCurrent, bool isDarkOverlay)
+    public void Update(Track track, int queueIndex, bool isCurrent, bool isDarkOverlay, ElementTheme theme)
     {
         var trackChanged = !ReferenceEquals(_track, track);
         var currentChanged = _isCurrent != isCurrent;
-        var darkChanged = _isDarkOverlay != isDarkOverlay;
+        var darkChanged = _isDarkOverlay != isDarkOverlay || _theme != theme;
 
         _track = track;
         _queueIndex = queueIndex;
         _isCurrent = isCurrent;
         _isDarkOverlay = isDarkOverlay;
+        _theme = theme;
 
         if (trackChanged)
         {
@@ -104,9 +107,10 @@ public sealed class QueueTrackItem : INotifyPropertyChanged
         }
     }
 
-    public void RefreshBrushes(bool isDarkOverlay)
+    public void RefreshBrushes(bool isDarkOverlay, ElementTheme theme)
     {
         _isDarkOverlay = isDarkOverlay;
+        _theme = theme;
         OnPropertyChanged(nameof(TitleForeground));
         OnPropertyChanged(nameof(SubtitleForeground));
         OnPropertyChanged(nameof(RowBackground));
@@ -114,15 +118,6 @@ public sealed class QueueTrackItem : INotifyPropertyChanged
 
     private void OnPropertyChanged([CallerMemberName] string? name = null) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
-
-    private static Brush GetResourceBrush(string key, Brush fallback)
-    {
-        if (Application.Current?.Resources.TryGetValue(key, out var val) == true && val is Brush brush)
-        {
-            return brush;
-        }
-        return fallback;
-    }
 }
 
 public sealed partial class QueuePaneView : UserControl
@@ -235,9 +230,10 @@ public sealed partial class QueuePaneView : UserControl
             EmptyText.Foreground = GetResourceBrush("TextFillColorSecondaryBrush");
         }
 
+        var theme = App.GetEffectiveTheme(this);
         foreach (var item in _items)
         {
-            item.RefreshBrushes(IsDarkOverlay);
+            item.RefreshBrushes(IsDarkOverlay, theme);
         }
     }
 
@@ -270,13 +266,14 @@ public sealed partial class QueuePaneView : UserControl
             return;
         }
 
+        var theme = App.GetEffectiveTheme(this);
         if (_lastCurrentIndex >= 0 && _lastCurrentIndex < _items.Count && _lastCurrentIndex != currentIndex)
         {
-            _items[_lastCurrentIndex].Update(tracks[_lastCurrentIndex], _lastCurrentIndex, false, IsDarkOverlay);
+            _items[_lastCurrentIndex].Update(tracks[_lastCurrentIndex], _lastCurrentIndex, false, IsDarkOverlay, theme);
         }
         if (currentIndex >= 0 && currentIndex < _items.Count)
         {
-            _items[currentIndex].Update(tracks[currentIndex], currentIndex, true, IsDarkOverlay);
+            _items[currentIndex].Update(tracks[currentIndex], currentIndex, true, IsDarkOverlay, theme);
         }
         _lastCurrentIndex = currentIndex;
     }
@@ -321,15 +318,16 @@ public sealed partial class QueuePaneView : UserControl
                 }
             }
 
+            var theme = App.GetEffectiveTheme(this);
             if (canUpdateInPlace)
             {
                 if (_lastCurrentIndex >= 0 && _lastCurrentIndex < _items.Count && _lastCurrentIndex != currentIndex)
                 {
-                    _items[_lastCurrentIndex].Update(tracks[_lastCurrentIndex], _lastCurrentIndex, false, IsDarkOverlay);
+                    _items[_lastCurrentIndex].Update(tracks[_lastCurrentIndex], _lastCurrentIndex, false, IsDarkOverlay, theme);
                 }
                 if (currentIndex >= 0 && currentIndex < _items.Count)
                 {
-                    _items[currentIndex].Update(tracks[currentIndex], currentIndex, true, IsDarkOverlay);
+                    _items[currentIndex].Update(tracks[currentIndex], currentIndex, true, IsDarkOverlay, theme);
                 }
             }
             else
@@ -337,7 +335,7 @@ public sealed partial class QueuePaneView : UserControl
                 var next = new List<QueueTrackItem>(tracks.Count);
                 for (int i = 0; i < tracks.Count; i++)
                 {
-                    next.Add(new QueueTrackItem(tracks[i], i, i == currentIndex, IsDarkOverlay));
+                    next.Add(new QueueTrackItem(tracks[i], i, i == currentIndex, IsDarkOverlay, theme));
                 }
 
                 _items.CollectionChanged -= OnItemsCollectionChanged;
@@ -461,12 +459,5 @@ public sealed partial class QueuePaneView : UserControl
         }
     }
 
-    private static Brush GetResourceBrush(string key)
-    {
-        if (Application.Current?.Resources.TryGetValue(key, out var val) == true && val is Brush brush)
-        {
-            return brush;
-        }
-        return new SolidColorBrush(Colors.Gray);
-    }
+    private Brush GetResourceBrush(string key) => App.ResolveThemeBrush(this, key);
 }

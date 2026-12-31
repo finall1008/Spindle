@@ -159,7 +159,7 @@ public sealed partial class SearchResultsPage : Page
             {
                 Glyph = pl.IsFileBacked ? "\uE8A5" : "\uE90B",
                 FontSize = 15,
-                Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"],
+                Style = (Style)Application.Current.Resources["AccentFontIconStyle"],
                 VerticalAlignment = VerticalAlignment.Center
             };
             Grid.SetColumn(icon, 0);
@@ -181,7 +181,7 @@ public sealed partial class SearchResultsPage : Page
             {
                 Text = $"{pl.Entries.Count} 首",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                Style = (Style)Application.Current.Resources["SecondaryTextBlockStyle"],
                 VerticalAlignment = VerticalAlignment.Center
             };
             Grid.SetColumn(countText, 2);

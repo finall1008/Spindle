@@ -443,6 +443,7 @@ public sealed partial class PlaylistDetailPage : Page
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
+            RequestedTheme = AppModel.Current?.RequestedTheme ?? ElementTheme.Default,
             Style = Application.Current.Resources["DefaultContentDialogStyle"] as Style,
             Title = title,
             Content = "将按所选顺序直接改写 Emby 服务器 / .m3u8 文件中的歌单顺序。",
@@ -468,6 +469,7 @@ public sealed partial class PlaylistDetailPage : Page
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
+            RequestedTheme = AppModel.Current?.RequestedTheme ?? ElementTheme.Default,
             Style = Application.Current.Resources["DefaultContentDialogStyle"] as Style,
             Title = $"删除歌单「{playlist.Name}」？",
             Content = "此操作会同步删除 Emby 服务器上的该歌单。",

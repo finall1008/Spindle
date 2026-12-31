@@ -233,16 +233,9 @@ public sealed partial class NowPlayingOverlay : UserControl
         if (app is null) return;
 
         SpeedTimerIcon.Glyph = PlaybackOptionsMenuHelper.IconGlyph(app);
-        if (PlaybackOptionsMenuHelper.IsCustomActive(app)
-            && Application.Current?.Resources.TryGetValue("AccentTextFillColorPrimaryBrush", out var val) == true
-            && val is Brush accentBrush)
-        {
-            SpeedTimerIcon.Foreground = accentBrush;
-        }
-        else
-        {
-            SpeedTimerIcon.Foreground = WhiteBrush;
-        }
+        SpeedTimerIcon.Foreground = PlaybackOptionsMenuHelper.IsCustomActive(app)
+            ? App.ResolveThemeBrush(ElementTheme.Dark, "AccentTextFillColorPrimaryBrush")
+            : WhiteBrush;
     }
 
     private void RefreshPosition()

@@ -11,5 +11,14 @@
     <Grid x:Name="RootHost">
         <Frame x:Name="RootFrame" />
         <Grid x:Name="TrayHost" Width="0" Height="0" />
+        <Grid
+            x:Name="ThemeProbeHost"
+            Width="0"
+            Height="0"
+            Opacity="0"
+            IsHitTestVisible="False">
+            <Grid x:Name="ThemeProbeLightHost" RequestedTheme="Light" />
+            <Grid x:Name="ThemeProbeDarkHost" RequestedTheme="Dark" />
+        </Grid>
     </Grid>
 </Window>

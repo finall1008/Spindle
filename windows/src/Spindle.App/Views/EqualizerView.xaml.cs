@@ -189,11 +189,11 @@ public sealed partial class EqualizerView : UserControl
         EqGraph.InvalidateGraph();
 
         // Preset pill buttons
-        var accentFill = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
-        var textOnAccent = (Brush)Application.Current.Resources["TextOnAccentFillColorPrimaryBrush"];
-        var controlFill = (Brush)Application.Current.Resources["ControlFillColorDefaultBrush"];
-        var controlStroke = (Brush)Application.Current.Resources["ControlStrokeColorDefaultBrush"];
-        var textPrimary = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+        var accentFill = App.ResolveThemeBrush(this, "AccentFillColorDefaultBrush");
+        var textOnAccent = App.ResolveThemeBrush(this, "TextOnAccentFillColorPrimaryBrush");
+        var controlFill = App.ResolveThemeBrush(this, "ControlFillColorDefaultBrush");
+        var controlStroke = App.ResolveThemeBrush(this, "ControlStrokeColorDefaultBrush");
+        var textPrimary = App.ResolveThemeBrush(this, "TextFillColorPrimaryBrush");
 
         foreach (var (preset, btn) in _presetButtons)
         {
@@ -222,12 +222,12 @@ public sealed partial class EqualizerView : UserControl
         if (hasPreamp)
         {
             PreampBadge.Background = CreateAccentTintBrush(0.16);
-            PreampBadgeText.Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"];
+            PreampBadgeText.Foreground = App.ResolveThemeBrush(this, "AccentTextFillColorPrimaryBrush");
         }
         else
         {
-            PreampBadge.Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"];
-            PreampBadgeText.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+            PreampBadge.Background = App.ResolveThemeBrush(this, "SubtleFillColorSecondaryBrush");
+            PreampBadgeText.Foreground = App.ResolveThemeBrush(this, "TextFillColorSecondaryBrush");
         }
 
         PreampSlider.Opacity = config.Enabled ? 1.0 : 0.6;
@@ -237,8 +237,8 @@ public sealed partial class EqualizerView : UserControl
     private void UpdateActiveBandDisplay()
     {
         var config = CurrentConfig;
-        var accentText = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"];
-        var secondaryText = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        var accentText = App.ResolveThemeBrush(this, "AccentTextFillColorPrimaryBrush");
+        var secondaryText = App.ResolveThemeBrush(this, "TextFillColorSecondaryBrush");
 
         if (_activeBand is int band && band >= 0 && band < EqualizerBands.Count)
         {
@@ -274,7 +274,7 @@ public sealed partial class EqualizerView : UserControl
         var resources = Application.Current?.Resources;
         if (resources is not null)
         {
-            var isDark = ActualTheme == ElementTheme.Dark;
+            var isDark = App.GetEffectiveTheme(this) == ElementTheme.Dark;
             var key = isDark ? "SystemAccentColorLight2" : "SystemAccentColorDark1";
             if (resources.TryGetValue(key, out var c1) && c1 is Color col1) return col1;
             if (resources.TryGetValue("SystemAccentColor", out var c2) && c2 is Color col2) return col2;

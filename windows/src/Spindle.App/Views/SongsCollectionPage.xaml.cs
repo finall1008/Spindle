@@ -29,6 +29,7 @@ public sealed class SongRowItem : INotifyPropertyChanged
     private bool _isCurrent;
     private bool _isPlaying;
     private DownloadStatus? _downloadStatus;
+    private ElementTheme _theme;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -53,13 +54,13 @@ public sealed class SongRowItem : INotifyPropertyChanged
         ? Microsoft.UI.Text.FontWeights.SemiBold
         : Microsoft.UI.Text.FontWeights.Normal;
     public Brush TitleForeground => _isCurrent
-        ? (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"]
-        : (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+        ? App.ResolveThemeBrush(_theme, "AccentTextFillColorPrimaryBrush")
+        : App.ResolveThemeBrush(_theme, "TextFillColorPrimaryBrush");
 
     public string FavoriteGlyph => _track.Favorite ? "\uEB52" : "\uEB51";
     public Brush FavoriteForeground => _track.Favorite
         ? HeartPinkBrush
-        : (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        : App.ResolveThemeBrush(_theme, "TextFillColorSecondaryBrush");
     public double FavoriteOpacity => _track.Favorite ? 1.0 : 0.45;
 
     public Visibility DownloadBadgeVisibility => _downloadStatus is not null ? Visibility.Visible : Visibility.Collapsed;
@@ -76,9 +77,9 @@ public sealed class SongRowItem : INotifyPropertyChanged
         : "";
     public Brush DownloadForeground => _downloadStatus?.Kind switch
     {
-        DownloadStatusKind.Running => (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"],
+        DownloadStatusKind.Running => App.ResolveThemeBrush(_theme, "AccentTextFillColorPrimaryBrush"),
         DownloadStatusKind.Failed => ErrorRedBrush,
-        _ => (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+        _ => App.ResolveThemeBrush(_theme, "TextFillColorSecondaryBrush")
     };
     public string DownloadToolTip => _downloadStatus?.Kind switch
     {
@@ -89,12 +90,21 @@ public sealed class SongRowItem : INotifyPropertyChanged
         _ => ""
     };
 
-    public SongRowItem(Track track, bool isCurrent, bool isPlaying, DownloadStatus? downloadStatus)
+    public SongRowItem(Track track, bool isCurrent, bool isPlaying, DownloadStatus? downloadStatus, ElementTheme theme)
     {
         _track = track;
         _isCurrent = isCurrent;
         _isPlaying = isPlaying;
         _downloadStatus = downloadStatus;
+        _theme = theme;
+    }
+
+    public void RefreshThemeBrushes(ElementTheme theme)
+    {
+        _theme = theme;
+        OnPropertyChanged(nameof(TitleForeground));
+        OnPropertyChanged(nameof(FavoriteForeground));
+        OnPropertyChanged(nameof(DownloadForeground));
     }
 
     public void UpdatePlaybackState(bool isCurrent, bool isPlaying)
@@ -161,6 +171,17 @@ public sealed partial class SongsCollectionPage : Page
         InitializeComponent();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        ActualThemeChanged += OnActualThemeChanged;
+    }
+
+    private void OnActualThemeChanged(FrameworkElement sender, object args)
+    {
+        UpdateColumnHeaders();
+        var theme = App.GetEffectiveTheme(this);
+        foreach (var row in _rows)
+        {
+            row.RefreshThemeBrushes(theme);
+        }
     }
 
     public void Configure(SongsCollectionArgs args)
@@ -252,8 +273,8 @@ public sealed partial class SongsCollectionPage : Page
 
     private void UpdateColumnHeaders()
     {
-        var accent = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"];
-        var secondary = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        var accent = App.ResolveThemeBrush(this, "AccentTextFillColorPrimaryBrush");
+        var secondary = App.ResolveThemeBrush(this, "TextFillColorSecondaryBrush");
 
         void StyleCol(TextBlock tb, string label, TrackSortKey key)
         {
@@ -333,13 +354,14 @@ public sealed partial class SongsCollectionPage : Page
         var dlStates = app.Cache.DownloadStates;
         _lastCurrentTrackId = curId;
 
+        var theme = App.GetEffectiveTheme(this);
         var rows = new List<SongRowItem>(_displayedTracks.Count);
         var map = new Dictionary<string, SongRowItem>(_displayedTracks.Count, StringComparer.Ordinal);
         foreach (var track in _displayedTracks)
         {
             dlStates.TryGetValue(track.Id, out var status);
             var isCur = curId is not null && string.Equals(curId, track.Id, StringComparison.Ordinal);
-            var row = new SongRowItem(track, isCur, isCur && isPlaying, status);
+            var row = new SongRowItem(track, isCur, isCur && isPlaying, status, theme);
             rows.Add(row);
             map[track.Id] = row;
         }

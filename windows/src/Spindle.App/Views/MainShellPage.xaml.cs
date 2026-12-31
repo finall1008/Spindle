@@ -37,6 +37,7 @@ public sealed partial class MainShellPage : Page
         InitializeComponent();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        ActualThemeChanged += (_, _) => RefreshToolbarHighlights();
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -300,7 +301,7 @@ public sealed partial class MainShellPage : Page
             {
                 Glyph = "\uE718",
                 FontSize = 10,
-                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                Style = (Style)Application.Current.Resources["SecondaryFontIconStyle"],
                 VerticalAlignment = VerticalAlignment.Center
             };
             Grid.SetColumn(pinIcon, 2);
@@ -319,13 +320,18 @@ public sealed partial class MainShellPage : Page
     {
         return new NavigationViewItem
         {
-            Content = title,
+            Content = new TextBlock
+            {
+                Text = title,
+                Style = (Style)Application.Current.Resources["SecondaryTextBlockStyle"],
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxLines = 1
+            },
             Icon = new FontIcon
             {
                 Glyph = glyph,
-                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+                Style = (Style)Application.Current.Resources["SecondaryFontIconStyle"]
             },
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
             SelectsOnInvoked = false,
             Tag = onInvoke
         };
@@ -761,13 +767,24 @@ public sealed partial class MainShellPage : Page
         var app = AppModel.Current;
         if (app is null) return;
 
-        var accent = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"];
-        var normal = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+        var accent = App.ResolveThemeBrush(this, "AccentTextFillColorPrimaryBrush");
 
-        LyricsToolbarIcon.Foreground = app.InspectorVisible && app.InspectorTab == InspectorTab.Lyrics ? accent : normal;
-        QueueToolbarIcon.Foreground = app.InspectorVisible && app.InspectorTab == InspectorTab.Queue ? accent : normal;
-        DesktopLyricsIcon.Foreground = app.Settings.DesktopLyricsEnabled ? accent : normal;
-        EqToolbarIcon.Foreground = app.Settings.Equalizer.Enabled ? accent : normal;
+        ApplyToolbarIconState(LyricsToolbarIcon, app.InspectorVisible && app.InspectorTab == InspectorTab.Lyrics, accent);
+        ApplyToolbarIconState(QueueToolbarIcon, app.InspectorVisible && app.InspectorTab == InspectorTab.Queue, accent);
+        ApplyToolbarIconState(DesktopLyricsIcon, app.Settings.DesktopLyricsEnabled, accent);
+        ApplyToolbarIconState(EqToolbarIcon, app.Settings.Equalizer.Enabled, accent);
+    }
+
+    private static void ApplyToolbarIconState(FontIcon icon, bool isActive, Brush accent)
+    {
+        if (isActive)
+        {
+            icon.Foreground = accent;
+        }
+        else
+        {
+            icon.ClearValue(IconElement.ForegroundProperty);
+        }
     }
 
     private void RefreshSyncStatus()

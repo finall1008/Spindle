@@ -179,6 +179,7 @@ public sealed partial class TrackRowView : UserControl
 {
     private static readonly SolidColorBrush HeartPinkBrush = new(Color.FromArgb(255, 236, 72, 153));
     private static readonly SolidColorBrush ErrorRedBrush = new(Color.FromArgb(255, 239, 68, 68));
+    private static readonly SolidColorBrush TransparentBrush = new(Colors.Transparent);
 
     private bool _hovered;
     private bool _subscribed;
@@ -240,6 +241,7 @@ public sealed partial class TrackRowView : UserControl
         InitializeComponent();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        ActualThemeChanged += (_, _) => RefreshDynamicState();
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -329,20 +331,20 @@ public sealed partial class TrackRowView : UserControl
         // Background highlight
         if (isCurrent)
         {
-            RowRoot.Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"];
-            TitleText.Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"];
+            RowRoot.Background = App.ResolveThemeBrush(this, "SubtleFillColorSecondaryBrush");
+            TitleText.Foreground = App.ResolveThemeBrush(this, "AccentTextFillColorPrimaryBrush");
             TitleText.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
         }
         else if (_hovered)
         {
-            RowRoot.Background = (Brush)Application.Current.Resources["SubtleFillColorTertiaryBrush"];
-            TitleText.Foreground = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+            RowRoot.Background = App.ResolveThemeBrush(this, "SubtleFillColorTertiaryBrush");
+            TitleText.Foreground = App.ResolveThemeBrush(this, "TextFillColorPrimaryBrush");
             TitleText.FontWeight = Microsoft.UI.Text.FontWeights.Medium;
         }
         else
         {
-            RowRoot.Background = new SolidColorBrush(Colors.Transparent);
-            TitleText.Foreground = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+            RowRoot.Background = TransparentBrush;
+            TitleText.Foreground = App.ResolveThemeBrush(this, "TextFillColorPrimaryBrush");
             TitleText.FontWeight = Microsoft.UI.Text.FontWeights.Medium;
         }
 
@@ -367,7 +369,7 @@ public sealed partial class TrackRowView : UserControl
         FavoriteIcon.Glyph = track.Favorite ? "\uEB52" : "\uEB51";
         FavoriteIcon.Foreground = track.Favorite
             ? HeartPinkBrush
-            : (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+            : App.ResolveThemeBrush(this, "TextFillColorSecondaryBrush");
         FavoriteBtn.Opacity = track.Favorite ? 1.0 : (_hovered ? 0.85 : 0.0);
 
         // Download status badge
@@ -378,20 +380,20 @@ public sealed partial class TrackRowView : UserControl
             {
                 case DownloadStatusKind.Done:
                     DownloadBadgeIcon.Glyph = "\uE896";
-                    DownloadBadgeIcon.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+                    DownloadBadgeIcon.Foreground = App.ResolveThemeBrush(this, "TextFillColorSecondaryBrush");
                     DownloadBadgeText.Text = "";
                     ToolTipService.SetToolTip(DownloadBadgeHost, "已离线下载");
                     break;
                 case DownloadStatusKind.Running:
                     var pct = (int)Math.Round(Math.Clamp(status.Progress, 0, 1) * 100);
                     DownloadBadgeIcon.Glyph = "\uE896";
-                    DownloadBadgeIcon.Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"];
+                    DownloadBadgeIcon.Foreground = App.ResolveThemeBrush(this, "AccentTextFillColorPrimaryBrush");
                     DownloadBadgeText.Text = $"{pct}%";
                     ToolTipService.SetToolTip(DownloadBadgeHost, $"正在离线下载（{pct}%）");
                     break;
                 case DownloadStatusKind.Queued:
                     DownloadBadgeIcon.Glyph = "\uE823";
-                    DownloadBadgeIcon.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+                    DownloadBadgeIcon.Foreground = App.ResolveThemeBrush(this, "TextFillColorSecondaryBrush");
                     DownloadBadgeText.Text = "";
                     ToolTipService.SetToolTip(DownloadBadgeHost, "排队下载中");
                     break;
